@@ -1,0 +1,252 @@
+{
+  "entities": {
+    "Score": {
+      "title": "Piano Score",
+      "description": "An audio-transcribed lead sheet and its styled, difficulty-calibrated piano arrangement with LilyPond and MusicXML score data.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user who owns this score.",
+          "maxLength": 128
+        },
+        "title": {
+          "type": "string",
+          "description": "Title of the piece.",
+          "maxLength": 180
+        },
+        "artist": {
+          "type": "string",
+          "description": "Original artist or composer name.",
+          "maxLength": 140
+        },
+        "sourceType": {
+          "type": "string",
+          "description": "Origin of the audio input: upload, youtube, spotify, or demo.",
+          "pattern": "^(upload|youtube|spotify|demo)$"
+        },
+        "sourceUrl": {
+          "type": "string",
+          "description": "Optional reference URL for YouTube or Spotify input.",
+          "maxLength": 500
+        },
+        "styleId": {
+          "type": "string",
+          "description": "Arrangement style identifier (ghibli, chopin, jazz, mozart, pop, or custom style ID).",
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "styleName": {
+          "type": "string",
+          "description": "Human-readable name of the arrangement style.",
+          "maxLength": 80
+        },
+        "henleGrade": {
+          "type": "integer",
+          "description": "Difficulty level on the Henle Verlag 1-9 scale."
+        },
+        "maxHandSpan": {
+          "type": "integer",
+          "description": "Maximum unrolled pianist hand span in semitones (12=8ve, 14=9th, 16=10th)."
+        },
+        "pedalMarkings": {
+          "type": "boolean",
+          "description": "Whether sustain pedal markings are included in the score."
+        },
+        "keySignature": {
+          "type": "string",
+          "description": "Detected or user-adjusted key signature (e.g. 'C major', 'A minor', 'Ab major').",
+          "maxLength": 40
+        },
+        "tempoBpm": {
+          "type": "integer",
+          "description": "Tempo in beats per minute."
+        },
+        "timeSignature": {
+          "type": "string",
+          "description": "Meter such as 4/4 or 3/4.",
+          "pattern": "^[1-9][0-9]?/[1248]$"
+        },
+        "measureCount": {
+          "type": "integer",
+          "description": "Total number of measures in the arrangement."
+        },
+        "leadSheetJson": {
+          "type": "string",
+          "description": "Serialized JSON of the structured lead sheet (melody, chords, sections, energy).",
+          "maxLength": 250000
+        },
+        "arrangementJson": {
+          "type": "string",
+          "description": "Serialized JSON of the arranged piano note events for WebAudio playback.",
+          "maxLength": 350000
+        },
+        "musicXml": {
+          "type": "string",
+          "description": "Engraved MusicXML string for interactive Verovio rendering.",
+          "maxLength": 350000
+        },
+        "lilypondSource": {
+          "type": "string",
+          "description": "LilyPond 2.24 engraving source for print-grade PDF export.",
+          "maxLength": 250000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last update timestamp.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "sourceType",
+        "styleId",
+        "styleName",
+        "henleGrade",
+        "keySignature",
+        "tempoBpm",
+        "timeSignature",
+        "leadSheetJson",
+        "musicXml",
+        "lilypondSource",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CustomStyle": {
+      "title": "Custom Arrangement Style",
+      "description": "User-defined extensible piano arrangement style profile.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the owner.",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Display name of the custom style.",
+          "maxLength": 60
+        },
+        "subtitle": {
+          "type": "string",
+          "description": "Short musical characterization.",
+          "maxLength": 140
+        },
+        "baseStyle": {
+          "type": "string",
+          "description": "Base style template to extend: ghibli, chopin, jazz, mozart, or pop.",
+          "pattern": "^(ghibli|chopin|jazz|mozart|pop)$"
+        },
+        "harmonyColor": {
+          "type": "string",
+          "description": "Harmonic color bias: modal_quartal, romantic_chromatic, jazz_extended, classical_diatonic, or pop_modern.",
+          "pattern": "^(modal_quartal|romantic_chromatic|jazz_extended|classical_diatonic|pop_modern)$"
+        },
+        "lhPattern": {
+          "type": "string",
+          "description": "Left-hand accompaniment idiom: sweeping_arpeggio, nocturne_wide, alberti_classical, walking_shell, stride, or rhythmic_ballad.",
+          "pattern": "^(sweeping_arpeggio|nocturne_wide|alberti_classical|walking_shell|stride|rhythmic_ballad)$"
+        },
+        "ornamentation": {
+          "type": "number",
+          "description": "Melodic ornamentation and inner-voice richness factor (0.0 to 1.0)."
+        },
+        "rubatoFeel": {
+          "type": "number",
+          "description": "Expressive dynamic phrasing and sustain tendency (0.0 to 1.0)."
+        },
+        "tempoLabel": {
+          "type": "string",
+          "description": "Italian or expressive tempo/character header printed on the score.",
+          "maxLength": 60
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO 8601 creation timestamp.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "baseStyle",
+        "harmonyColor",
+        "lhPattern",
+        "ornamentation",
+        "rubatoFeel",
+        "tempoLabel",
+        "createdAt"
+      ]
+    },
+    "SystemState": {
+      "title": "System Billing Guard State",
+      "description": "Server-managed monthly spending cap status updated by Cloud Billing Budget Pub/Sub alerts.",
+      "type": "object",
+      "properties": {
+        "paused": {
+          "type": "boolean",
+          "description": "True when monthly spend has reached or exceeded the configured threshold."
+        },
+        "warning": {
+          "type": "boolean",
+          "description": "True when monthly spend has passed warning thresholds (50%-90%)."
+        },
+        "costAmount": {
+          "type": "number",
+          "description": "Latest reported monthly spend amount."
+        },
+        "budgetAmount": {
+          "type": "number",
+          "description": "Configured monthly budget amount."
+        },
+        "currency": {
+          "type": "string",
+          "description": "Currency code (e.g. HKD).",
+          "maxLength": 10
+        },
+        "percentUsed": {
+          "type": "number",
+          "description": "Percentage of monthly budget consumed."
+        },
+        "message": {
+          "type": "string",
+          "description": "Human-readable billing status message.",
+          "maxLength": 300
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO 8601 last update timestamp.",
+          "maxLength": 64
+        }
+      },
+      "required": [
+        "paused",
+        "warning",
+        "budgetAmount",
+        "currency",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/scores/{scoreId}": {
+      "schema": "Score",
+      "description": "User-owned piano scores, editable lead sheets, MusicXML, and LilyPond sources."
+    },
+    "/customStyles/{styleId}": {
+      "schema": "CustomStyle",
+      "description": "User-owned custom piano arrangement style profiles."
+    },
+    "/systemState/{docId}": {
+      "schema": "SystemState",
+      "description": "Server-owned billing guard and monthly budget cap status."
+    }
+  }
+}

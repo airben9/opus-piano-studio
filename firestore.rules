@@ -1,0 +1,140 @@
+rules_version = '2';
+
+// Assumed Data Model:
+//   Collection scores/{scoreId} -> ownerId: string (required, immutable, <=128), title: string (required, 1..180),
+//     artist: string (optional, <=140), sourceType: string (required, upload|youtube|spotify|demo),
+//     sourceUrl: string (optional, <=500), styleId: string (required, 1..80), styleName: string (required, 1..80),
+//     henleGrade: int (required, 1..9), maxHandSpan: int (optional, 10..16), pedalMarkings: bool (optional),
+//     keySignature: string (required, 1..40), tempoBpm: int (required, 30..260),
+//     timeSignature: string (required, pattern), measureCount: int (optional, 1..256),
+//     leadSheetJson: string (required, <=200000), arrangementJson: string (optional, <=300000),
+//     musicXml: string (required, <=300000), lilypondSource: string (required, <=200000),
+//     createdAt: string (required, immutable, <=64), updatedAt: string (required, <=64)
+//   Collection customStyles/{styleId} -> ownerId: string (required, immutable, <=128),
+//     name: string (required, 1..60), subtitle: string (optional, <=140),
+//     baseStyle: string (required, enum), harmonyColor: string (required, enum),
+//     lhPattern: string (required, enum), ornamentation: number (required, 0..1),
+//     rubatoFeel: number (required, 0..1), tempoLabel: string (required, 1..60),
+//     createdAt: string (required, immutable, <=64)
+//   Collection systemState/{docId} -> Server-owned billingGuard status written exclusively via Admin SDK.
+//
+// Access Matrix:
+//   scores/{scoreId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid);
+//     create: authenticated owner binding ownerId == request.auth.uid + isValidScore;
+//     update: owner + isValidScore + immutable ownerId, createdAt.
+//   customStyles/{styleId}: get/list/delete: owner (resource.data.ownerId == request.auth.uid);
+//     create: authenticated owner binding ownerId == request.auth.uid + isValidCustomStyle;
+//     update: owner + isValidCustomStyle + immutable ownerId, createdAt.
+//   systemState/{docId}: get: authenticated users for docId == 'billingGuard' only;
+//     list/create/update/delete: denied to clients (server Admin SDK only).
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isNonEmptyString(val, maxLen) {
+      return val is string && val.size() > 0 && val.size() <= maxLen;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidScore(data) {
+      return data.keys().hasAll([
+        'ownerId', 'title', 'sourceType', 'styleId', 'styleName',
+        'henleGrade', 'keySignature', 'tempoBpm', 'timeSignature',
+        'leadSheetJson', 'musicXml', 'lilypondSource', 'createdAt', 'updatedAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'title', 'artist', 'sourceType', 'sourceUrl',
+        'styleId', 'styleName', 'henleGrade', 'maxHandSpan', 'pedalMarkings',
+        'keySignature', 'tempoBpm', 'timeSignature', 'measureCount',
+        'leadSheetJson', 'arrangementJson', 'musicXml', 'lilypondSource',
+        'createdAt', 'updatedAt'
+      ])
+      && isNonEmptyString(data.ownerId, 128)
+      && isNonEmptyString(data.title, 180)
+      && isOptionalString(data, 'artist', 140)
+      && data.sourceType is string && data.sourceType in ['upload', 'youtube', 'spotify', 'demo']
+      && isOptionalString(data, 'sourceUrl', 500)
+      && isNonEmptyString(data.styleId, 80) && data.styleId.matches('^[a-zA-Z0-9_-]+$')
+      && isNonEmptyString(data.styleName, 80)
+      && data.henleGrade is int && data.henleGrade >= 1 && data.henleGrade <= 9
+      && (!('maxHandSpan' in data) || (data.maxHandSpan is int && data.maxHandSpan >= 10 && data.maxHandSpan <= 16))
+      && (!('pedalMarkings' in data) || data.pedalMarkings is bool)
+      && isNonEmptyString(data.keySignature, 40)
+      && data.tempoBpm is int && data.tempoBpm >= 30 && data.tempoBpm <= 260
+      && data.timeSignature is string && data.timeSignature.matches('^[1-9][0-9]?/[1248]$')
+      && (!('measureCount' in data) || (data.measureCount is int && data.measureCount >= 1 && data.measureCount <= 256))
+      && isNonEmptyString(data.leadSheetJson, 200000)
+      && isOptionalString(data, 'arrangementJson', 300000)
+      && isNonEmptyString(data.musicXml, 300000)
+      && isNonEmptyString(data.lilypondSource, 200000)
+      && isNonEmptyString(data.createdAt, 64)
+      && isNonEmptyString(data.updatedAt, 64);
+    }
+
+    function isValidCustomStyle(data) {
+      return data.keys().hasAll([
+        'ownerId', 'name', 'baseStyle', 'harmonyColor', 'lhPattern',
+        'ornamentation', 'rubatoFeel', 'tempoLabel', 'createdAt'
+      ])
+      && data.keys().hasOnly([
+        'ownerId', 'name', 'subtitle', 'baseStyle', 'harmonyColor',
+        'lhPattern', 'ornamentation', 'rubatoFeel', 'tempoLabel', 'createdAt'
+      ])
+      && isNonEmptyString(data.ownerId, 128)
+      && isNonEmptyString(data.name, 60)
+      && isOptionalString(data, 'subtitle', 140)
+      && data.baseStyle is string && data.baseStyle in ['ghibli', 'chopin', 'jazz', 'mozart', 'pop']
+      && data.harmonyColor is string && data.harmonyColor in [
+        'modal_quartal', 'romantic_chromatic', 'jazz_extended', 'classical_diatonic', 'pop_modern'
+      ]
+      && data.lhPattern is string && data.lhPattern in [
+        'sweeping_arpeggio', 'nocturne_wide', 'alberti_classical', 'walking_shell', 'stride', 'rhythmic_ballad'
+      ]
+      && data.ornamentation is number && data.ornamentation >= 0 && data.ornamentation <= 1
+      && data.rubatoFeel is number && data.rubatoFeel >= 0 && data.rubatoFeel <= 1
+      && isNonEmptyString(data.tempoLabel, 60)
+      && isNonEmptyString(data.createdAt, 64);
+    }
+
+    match /scores/{scoreId} {
+      allow get, list, delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidScore(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidScore(request.resource.data);
+    }
+
+    match /customStyles/{styleId} {
+      allow get, list, delete: if isAuthenticated() && resource.data.ownerId == request.auth.uid;
+      allow create: if isAuthenticated()
+        && request.resource.data.ownerId == request.auth.uid
+        && isValidCustomStyle(request.resource.data);
+      allow update: if isAuthenticated()
+        && resource.data.ownerId == request.auth.uid
+        && areImmutableFieldsUnchanged(['ownerId', 'createdAt'])
+        && isValidCustomStyle(request.resource.data);
+    }
+
+    match /systemState/{docId} {
+      allow get: if isAuthenticated() && docId == 'billingGuard';
+      allow list, create, update, delete: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
