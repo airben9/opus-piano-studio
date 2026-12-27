@@ -20,7 +20,6 @@ import {
   Music,
   Plus,
   Save,
-  ShieldCheck,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
@@ -268,13 +267,6 @@ export default function App() {
     setMaxHandSpan(span);
     if (leadSheet) {
       void runArrange(leadSheet, styleId, henleGrade, span, pedalMarkings, customStyles, chordSymbols, fingeringHints);
-    }
-  };
-
-  const handleChangePedal = (pedal: boolean) => {
-    setPedalMarkings(pedal);
-    if (leadSheet) {
-      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedal, customStyles, chordSymbols, fingeringHints);
     }
   };
 
@@ -753,15 +745,6 @@ export default function App() {
               ))}
             </ul>
           </div>
-
-          {billingGuard && !billingGuard.paused && (
-            <div className="guard-footnote" title={billingGuard.message}>
-              <ShieldCheck size={14} />
-              <span>
-                Monthly cap active: {billingGuard.budgetAmount} {billingGuard.currency} (~$100 USD)
-              </span>
-            </div>
-          )}
         </aside>
 
         {/* Center Pane: Concert Score Engraving OR Editable Lead Sheet */}
@@ -794,13 +777,11 @@ export default function App() {
           selectedStyleId={styleId}
           henleGrade={henleGrade}
           maxHandSpan={maxHandSpan}
-          pedalMarkings={pedalMarkings}
           chordSymbols={chordSymbols}
           fingeringHints={fingeringHints}
           onSelectStyle={handleSelectStyle}
           onChangeHenle={handleChangeHenle}
           onChangeHandSpan={handleChangeHandSpan}
-          onChangePedal={handleChangePedal}
           onChangeChordSymbols={handleChangeChordSymbols}
           onChangeFingeringHints={handleChangeFingeringHints}
           onCreateCustomStyle={handleCreateCustomStyle}

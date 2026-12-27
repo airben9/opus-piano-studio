@@ -20,13 +20,11 @@ interface StyleAtelierProps {
   selectedStyleId: string;
   henleGrade: number;
   maxHandSpan: number;
-  pedalMarkings: boolean;
   chordSymbols: boolean;
   fingeringHints: boolean;
   onSelectStyle: (styleId: string) => void;
   onChangeHenle: (grade: number) => void;
   onChangeHandSpan: (span: number) => void;
-  onChangePedal: (pedal: boolean) => void;
   onChangeChordSymbols: (show: boolean) => void;
   onChangeFingeringHints: (show: boolean) => void;
   onCreateCustomStyle: (draft: Omit<CustomStyleDoc, 'id' | 'ownerId' | 'createdAt'>) => Promise<void>;
@@ -39,13 +37,11 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
   selectedStyleId,
   henleGrade,
   maxHandSpan,
-  pedalMarkings,
   chordSymbols,
   fingeringHints,
   onSelectStyle,
   onChangeHenle,
   onChangeHandSpan,
-  onChangePedal,
   onChangeChordSymbols,
   onChangeFingeringHints,
   onCreateCustomStyle,
@@ -303,15 +299,6 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
             type="checkbox"
             checked={fingeringHints}
             onChange={(e) => onChangeFingeringHints(e.target.checked)}
-          />
-        </label>
-
-        <label className="toggle-row">
-          <span>Sustain Pedal Markings</span>
-          <input
-            type="checkbox"
-            checked={pedalMarkings}
-            onChange={(e) => onChangePedal(e.target.checked)}
           />
         </label>
         <p className="muted-caption">
