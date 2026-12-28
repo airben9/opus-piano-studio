@@ -27,9 +27,18 @@ declare global {
         loadData: (data: string) => boolean;
         getPageCount: () => number;
         renderToSVG: (page: number) => string;
+        renderToTimemap?: (opts?: Record<string, unknown>) => unknown;
       };
     };
   }
+}
+
+interface VerovioTimemapEntry {
+  qstamp?: number;
+  tstamp?: number;
+  measureOn?: string;
+  on?: string[];
+  restsOn?: string[];
 }
 
 interface MeasureGeometry {
@@ -41,6 +50,7 @@ interface MeasureGeometry {
   x1: number;
   noteStartX: number;
   noteEndX: number;
+  beatAnchors: Array<{ frac: number; x: number }>;
   staffTopY: number;
   staffBottomY: number;
 }
@@ -233,7 +243,9 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
   const sheetStackRef = useRef<HTMLDivElement | null>(null);
   const measureBoxesRef = useRef<MeasureGeometry[]>([]);
   const pageOverlaysRef = useRef<PageOverlayNodes[]>([]);
+  const timemapRef = useRef<VerovioTimemapEntry[]>([]);
   const scoreSecRef = useRef<number>(0);
+  const lastUiSyncMsRef = useRef<number>(0);
   const lastScrolledMeasureRef = useRef<number>(-1);
   const isPlayingRef = useRef<boolean>(false);
 
@@ -303,6 +315,45 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
     lastScrolledMeasureRef.current = -1;
   }, []);
 
+  /** Piecewise-linear lookup from measure-local beat fraction [0..1] to exact SVG x-coordinate */
+  const interpolateMeasureX = (box: MeasureGeometry, beatFrac: number): number => {
+    const clamped = Math.max(0, Math.min(1, beatFrac));
+    const anchors = box.beatAnchors;
+    if (anchors.length < 2) {
+      return box.noteStartX + clamped * Math.max(60, box.noteEndX - box.noteStartX);
+    }
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i];
+      const b = anchors[i + 1];
+      if (clamped <= b.frac || i === anchors.length - 2) {
+        const span = Math.max(1e-5, b.frac - a.frac);
+        const t = Math.max(0, Math.min(1, (clamped - a.frac) / span));
+        return a.x + t * (b.x - a.x);
+      }
+    }
+    return box.noteEndX;
+  };
+
+  /** Inverse lookup from clicked SVG x-coordinate to measure-local beat fraction [0..1) */
+  const invertMeasureXToFrac = (box: MeasureGeometry, svgX: number): number => {
+    const anchors = box.beatAnchors;
+    if (anchors.length < 2) {
+      const span = Math.max(60, box.noteEndX - box.noteStartX);
+      return svgX <= box.noteStartX ? 0 : Math.max(0, Math.min(0.999, (svgX - box.noteStartX) / span));
+    }
+    if (svgX <= anchors[0].x) return 0;
+    for (let i = 0; i < anchors.length - 1; i++) {
+      const a = anchors[i];
+      const b = anchors[i + 1];
+      if (svgX <= b.x || i === anchors.length - 2) {
+        const span = Math.max(1e-5, b.x - a.x);
+        const t = Math.max(0, Math.min(1, (svgX - a.x) / span));
+        return Math.max(0, Math.min(0.999, a.frac + t * (b.frac - a.frac)));
+      }
+    }
+    return 0.999;
+  };
+
   /** Directly position the SVG measure highlight & vertical gold playhead at 60fps without React re-renders */
   const updatePlayheadVisual = useCallback(
     (curScoreSec: number, visible: boolean, autoScroll = true) => {
@@ -318,7 +369,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
       const mIdx = Math.max(0, Math.min(boxes.length - 1, rawIdx));
       const beatFrac = Math.max(0, Math.min(1, (curScoreSec - mIdx * barDurSec) / barDurSec));
       const box = boxes[mIdx];
-      const x = box.noteStartX + beatFrac * Math.max(80, box.noteEndX - box.noteStartX);
+      const x = interpolateMeasureX(box, beatFrac);
 
       pageOverlaysRef.current.forEach((ov, pIdx) => {
         if (pIdx === box.pageIdx) {
@@ -373,6 +424,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
       const startMeasure = Math.max(1, Math.min(arrangement.measures.length, Math.floor(clamped / barDurSec) + 1));
 
       scoreSecRef.current = clamped;
+      lastUiSyncMsRef.current = performance.now();
       setScoreSec(clamped);
       setActiveMeasure(startMeasure);
       setElapsedDisplaySec(clamped / activeScale);
@@ -388,14 +440,22 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
         (measure, curScoreSec, displaySec, playing) => {
           scoreSecRef.current = curScoreSec;
           isPlayingRef.current = playing;
-          setActiveMeasure(measure);
-          setScoreSec(curScoreSec);
-          setElapsedDisplaySec(displaySec);
-          setIsPlaying(playing);
           if (playing) {
             updatePlayheadVisual(curScoreSec, true, true);
+            // Throttle React toolbar state updates (~12 Hz) while SVG playhead runs at full 60fps
+            const now = performance.now();
+            if (now - lastUiSyncMsRef.current >= 80) {
+              lastUiSyncMsRef.current = now;
+              setActiveMeasure(measure);
+              setScoreSec(curScoreSec);
+              setElapsedDisplaySec(displaySec);
+            }
           } else {
             clearPlayheadVisual();
+            setActiveMeasure(measure);
+            setScoreSec(curScoreSec);
+            setElapsedDisplaySec(displaySec);
+            setIsPlaying(false);
           }
         },
         clamped
@@ -428,6 +488,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
   useEffect(() => {
     if (!musicXml) {
       setSvgs([]);
+      timemapRef.current = [];
       return;
     }
     let cancelled = false;
@@ -463,6 +524,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
         if (!ok) {
           setRenderError('Score preview could not parse notation; print PDF export remains available.');
           setSvgs([]);
+          timemapRef.current = [];
           return;
         }
         const pageCount = tk.getPageCount();
@@ -470,7 +532,18 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
         for (let p = 1; p <= pageCount; p++) {
           pages.push(sanitizeBrowserSvg(tk.renderToSVG(p)));
         }
+        let parsedTimemap: VerovioTimemapEntry[] = [];
+        if (typeof tk.renderToTimemap === 'function') {
+          try {
+            const rawTm = tk.renderToTimemap({ includeMeasures: true, includeRests: true });
+            const arrTm = typeof rawTm === 'string' ? JSON.parse(rawTm) : rawTm;
+            if (Array.isArray(arrTm)) parsedTimemap = arrTm as VerovioTimemapEntry[];
+          } catch {
+            parsedTimemap = [];
+          }
+        }
         if (!cancelled) {
+          timemapRef.current = parsedTimemap;
           setSvgs(pages);
         }
       })
@@ -495,6 +568,24 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
       measureBoxesRef.current = [];
       pageOverlaysRef.current = [];
       return;
+    }
+
+    const beatsPerBar = arrangement?.beatsPerBar || 4;
+    const timemap = timemapRef.current;
+    // Map each Verovio note/rest SVG element id -> its exact musical qstamp (quarter-note offset from bar 1 beat 1)
+    const idToQstamp = new Map<string, number>();
+    for (const entry of timemap) {
+      if (typeof entry.qstamp !== 'number') continue;
+      if (Array.isArray(entry.on)) {
+        for (const id of entry.on) {
+          if (!idToQstamp.has(id)) idToQstamp.set(id, entry.qstamp);
+        }
+      }
+      if (Array.isArray(entry.restsOn)) {
+        for (const id of entry.restsOn) {
+          if (!idToQstamp.has(id)) idToQstamp.set(id, entry.qstamp);
+        }
+      }
     }
 
     const boxes: MeasureGeometry[] = [];
@@ -544,36 +635,92 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
       const measureEls = pageMarginEl.querySelectorAll<SVGGElement>('g.measure');
       measureEls.forEach((mEl) => {
         try {
-          const mBox = mEl.getBBox();
-          const staffs = mEl.querySelectorAll<SVGGElement>('g.staff');
-          let staffTopY = mBox.y;
-          let staffBottomY = mBox.y + mBox.height;
-          if (staffs.length > 0) {
-            let minY = Infinity;
-            let maxY = -Infinity;
-            staffs.forEach((st) => {
-              const sb = st.getBBox();
-              if (sb.height > 0) {
-                minY = Math.min(minY, sb.y);
-                maxY = Math.max(maxY, sb.y + sb.height);
-              }
-            });
-            if (Number.isFinite(minY) && Number.isFinite(maxY)) {
-              staffTopY = minY;
-              staffBottomY = maxY;
-            }
-          }
+          // Compute exact single-bar bounds strictly from horizontal staff-line <path> elements inside <g class="staff">.
+          // Using mEl.getBBox() directly is bloated by cross-bar slurs, ties, hairpins, and tempo text extending into adjacent bars!
+          let lineMinX = Infinity;
+          let lineMaxX = -Infinity;
+          let lineMinY = Infinity;
+          let lineMaxY = -Infinity;
 
-          // Skip clef/key/time-signature prefix so the playhead aligns directly to beat 1's notehead
+          const staffLines = mEl.querySelectorAll<SVGPathElement>(':scope > g.staff > path');
+          staffLines.forEach((pEl) => {
+            const d = pEl.getAttribute('d') || '';
+            const match = d.match(/M\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)\s+L\s*(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/i);
+            if (match) {
+              const px0 = Number(match[1]);
+              const py0 = Number(match[2]);
+              const px1 = Number(match[3]);
+              const py1 = Number(match[4]);
+              if (Math.abs(py1 - py0) <= 5 && Math.abs(px1 - px0) >= 80) {
+                lineMinX = Math.min(lineMinX, px0, px1);
+                lineMaxX = Math.max(lineMaxX, px0, px1);
+                lineMinY = Math.min(lineMinY, py0, py1);
+                lineMaxY = Math.max(lineMaxY, py0, py1);
+              }
+            }
+          });
+
+          const mBox = mEl.getBBox();
+          const x0 = Number.isFinite(lineMinX) ? lineMinX : mBox.x;
+          const x1 = Number.isFinite(lineMaxX) && lineMaxX > x0 + 40 ? lineMaxX : mBox.x + mBox.width;
+          const staffTopY = Number.isFinite(lineMinY) ? lineMinY : mBox.y;
+          const staffBottomY = Number.isFinite(lineMaxY) ? lineMaxY : mBox.y + mBox.height;
+
+          // Collect rendered note/rest positions strictly inside [x0, x1] and anchor them to Verovio's timemap qstamps
+          const mStartQ = (globalMeasureNum - 1) * beatsPerBar;
+          const fracXs = new Map<number, number[]>();
           let minNoteX = Infinity;
+
           mEl.querySelectorAll<SVGGElement>('g.note, g.rest, g.mRest').forEach((nEl) => {
             const nb = nEl.getBBox();
-            if (nb.width > 0 && nb.x < minNoteX) minNoteX = nb.x;
+            if (nb.width <= 0) return;
+            const cx = nb.x + Math.min(nb.width * 0.35, 90);
+            if (cx < x0 - 20 || cx > x1 + 20) return;
+            if (nb.x < minNoteX) minNoteX = nb.x;
+
+            const q = nEl.id ? idToQstamp.get(nEl.id) : undefined;
+            if (typeof q === 'number') {
+              const frac = (q - mStartQ) / beatsPerBar;
+              if (frac >= -0.005 && frac < 0.995) {
+                const key = Math.round(Math.max(0, frac) * 1000) / 1000;
+                const list = fracXs.get(key) || [];
+                list.push(Math.max(x0 + 20, Math.min(x1 - 20, cx)));
+                fracXs.set(key, list);
+              }
+            }
           });
+
           const noteStartX = Number.isFinite(minNoteX)
-            ? Math.max(mBox.x + 40, minNoteX - 50)
-            : mBox.x + 120;
-          const noteEndX = Math.max(noteStartX + 100, mBox.x + mBox.width - 40);
+            ? Math.max(x0 + 30, Math.min(x1 - 80, minNoteX - 30))
+            : Math.min(x1 - 80, x0 + 110);
+          const noteEndX = Math.max(noteStartX + 60, x1 - 35);
+
+          // Build strictly monotonic piecewise-linear (beatFrac -> x) anchor table for this measure
+          const rawAnchors: Array<{ frac: number; x: number }> = [];
+          const sortedFracs = Array.from(fracXs.keys()).sort((a, b) => a - b);
+          for (const f of sortedFracs) {
+            const xs = fracXs.get(f)!;
+            xs.sort((a, b) => a - b);
+            const medX = xs[Math.floor(xs.length / 2)];
+            rawAnchors.push({ frac: f, x: medX });
+          }
+
+          const beatAnchors: Array<{ frac: number; x: number }> = [];
+          if (rawAnchors.length > 0) {
+            if (rawAnchors[0].frac > 0.01) {
+              beatAnchors.push({ frac: 0, x: noteStartX });
+            }
+            for (const a of rawAnchors) {
+              const prev = beatAnchors[beatAnchors.length - 1];
+              if (!prev || (a.frac > prev.frac + 0.002 && a.x >= prev.x - 10)) {
+                beatAnchors.push({ frac: a.frac, x: prev ? Math.max(prev.x, a.x) : a.x });
+              }
+            }
+            const last = beatAnchors[beatAnchors.length - 1];
+            beatAnchors.push({ frac: 1, x: Math.max(last ? last.x + 20 : noteEndX, noteEndX) });
+          } else {
+            beatAnchors.push({ frac: 0, x: noteStartX }, { frac: 1, x: noteEndX });
+          }
 
           mEl.setAttribute('data-measure-number', String(globalMeasureNum));
           boxes.push({
@@ -581,12 +728,13 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
             measureNumber: globalMeasureNum,
             el: mEl,
             pageMarginEl,
-            x0: mBox.x,
-            x1: mBox.x + mBox.width,
+            x0,
+            x1,
             noteStartX,
             noteEndX,
-            staffTopY: staffTopY - 140,
-            staffBottomY: staffBottomY + 140,
+            beatAnchors,
+            staffTopY: staffTopY - 220,
+            staffBottomY: staffBottomY + 220,
           });
           globalMeasureNum++;
         } catch {
@@ -602,7 +750,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
     if (scoreSecRef.current > 0 || isPlayingRef.current) {
       updatePlayheadVisual(scoreSecRef.current, true, false);
     }
-  }, [svgs, showLilypondCode, updatePlayheadVisual]);
+  }, [svgs, showLilypondCode, arrangement?.beatsPerBar, updatePlayheadVisual]);
 
   /** Map a mouse event on a page to the clicked measure box and SVG point in page-margin coordinates */
   const hitTestScorePage = (pageIdx: number, e: React.MouseEvent<HTMLDivElement>) => {
@@ -615,13 +763,13 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
     const svgY = e.clientX * inv.b + e.clientY * inv.d + inv.f;
 
     const pageBoxes = measureBoxesRef.current.filter((b) => b.pageIdx === pageIdx);
-    // Exact bounding-box hit (with vertical padding for chord symbols / ledger lines)
+    // Exact single-bar hit test (no horizontal overlap across barlines!)
     for (const box of pageBoxes) {
       if (
-        svgX >= box.x0 - 40 &&
-        svgX <= box.x1 + 40 &&
-        svgY >= box.staffTopY - 420 &&
-        svgY <= box.staffBottomY + 320
+        svgX >= box.x0 &&
+        svgX <= box.x1 &&
+        svgY >= box.staffTopY - 360 &&
+        svgY <= box.staffBottomY + 260
       ) {
         return { box, svgX, svgY };
       }
@@ -658,8 +806,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
     const { box, svgX } = hit;
     const beatsPerBar = arrangement.beatsPerBar || 4;
     const barDurSec = (beatsPerBar * 60) / arrangement.tempoBpm;
-    const span = Math.max(80, box.noteEndX - box.noteStartX);
-    const rawFrac = svgX <= box.noteStartX ? 0 : Math.max(0, Math.min(0.999, (svgX - box.noteStartX) / span));
+    const rawFrac = invertMeasureXToFrac(box, svgX);
     // Snap cleanly to the clicked beat inside the measure
     const beatIdx = Math.floor(rawFrac * beatsPerBar);
     const targetScoreSec = (box.measureNumber - 1 + beatIdx / beatsPerBar) * barDurSec;

@@ -11,7 +11,7 @@ export class PianoPlayer {
   private activeNodes: Set<AudioNode> = new Set();
   private timers: number[] = [];
   private isPlaying = false;
-  private startPerfMs = 0;
+  private playSessionId = 0;
   private tempoScale = 1.0;
   private muteRh = false;
   private muteLh = false;
@@ -24,14 +24,14 @@ export class PianoPlayer {
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new AudioCtx();
       this.masterGain = this.ctx.createGain();
-      this.masterGain.gain.value = 0.55;
+      this.masterGain.gain.value = 0.62;
 
       // Soft master compressor prevents clipping during thick fortissimo chords
       const comp = this.ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
+      comp.threshold.value = -13;
       comp.knee.value = 18;
-      comp.ratio.value = 4;
-      comp.attack.value = 0.004;
+      comp.ratio.value = 3.6;
+      comp.attack.value = 0.005;
       comp.release.value = 0.22;
 
       this.masterGain.connect(comp);
@@ -64,11 +64,11 @@ export class PianoPlayer {
     const release = 0.11;
     const stopAt = startTime + bowDur + release;
 
-    // Warm bowed string envelope (gentle bow onset, full sustain, smooth lift)
+    // Warm bowed string envelope balanced so piano accompaniment & bass remain clearly audible
     const noteGain = ctx.createGain();
     noteGain.gain.setValueAtTime(0.0001, startTime);
-    noteGain.gain.linearRampToValueAtTime(vel * 0.25, startTime + attack);
-    noteGain.gain.setValueAtTime(vel * 0.23, startTime + Math.max(attack, bowDur - 0.03));
+    noteGain.gain.linearRampToValueAtTime(vel * 0.21, startTime + attack);
+    noteGain.gain.setValueAtTime(vel * 0.19, startTime + Math.max(attack, bowDur - 0.03));
     noteGain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
 
     // Violin wooden body formant + gentle high-frequency rolloff (eliminates harsh sawtooth buzz)
@@ -76,11 +76,11 @@ export class PianoPlayer {
     bodyPeak.type = 'peaking';
     bodyPeak.frequency.value = 1050;
     bodyPeak.Q.value = 1.4;
-    bodyPeak.gain.value = 4.0;
+    bodyPeak.gain.value = 3.5;
 
     const lpf = ctx.createBiquadFilter();
     lpf.type = 'lowpass';
-    lpf.frequency.setValueAtTime(Math.min(4200, freq * (3.2 + vel * 2.2)), startTime);
+    lpf.frequency.setValueAtTime(Math.min(4000, freq * (3.0 + vel * 2.0)), startTime);
     lpf.Q.value = 0.9;
 
     noteGain.connect(bodyPeak);
@@ -110,7 +110,7 @@ export class PianoPlayer {
     }
 
     const voices: Array<{ type: OscillatorType; ratio: number; gain: number; detune: number }> = [
-      { type: 'sawtooth', ratio: 1.0, gain: 0.52, detune: 0 },
+      { type: 'sawtooth', ratio: 1.0, gain: 0.50, detune: 0 },
       { type: 'triangle', ratio: 1.0, gain: 0.42, detune: 2.2 },
       { type: 'sine', ratio: 2.0, gain: 0.14 * vel, detune: -1.5 },
     ];
@@ -142,33 +142,58 @@ export class PianoPlayer {
     if (!this.masterGain) return;
 
     const freq = 440 * Math.pow(2, (midi - 69) / 12);
-    const vel = Math.max(0.12, Math.min(1.0, velocity));
-    // Acoustic strings sustain longer in bass than treble
-    const registerDecay = midi < 48 ? 2.4 : midi < 65 ? 1.8 : 1.25;
-    const totalDur = Math.max(0.28, duration + registerDecay * 0.45);
+    const vel = Math.max(0.16, Math.min(1.0, velocity));
+    const isDeepBass = midi < 48; // Below C3
+    const isBass = midi < 57;     // Below A3
+
+    // Acoustic bass strings sustain longer and need equal-loudness + harmonic presence on laptop/phone speakers
+    const registerDecay = isDeepBass ? 2.6 : midi < 65 ? 1.9 : 1.25;
+    const totalDur = Math.max(0.32, duration + registerDecay * 0.45);
+    const bassLoudnessBoost = midi < 43 ? 1.68 : isDeepBass ? 1.52 : isBass ? 1.32 : midi < 64 ? 1.12 : 1.0;
+
+    const peakAmp = Math.min(0.58, vel * 0.35 * bassLoudnessBoost);
+    const sustainAmp = Math.min(0.34, vel * (isBass ? 0.22 : 0.15) * bassLoudnessBoost);
 
     const noteGain = ctx.createGain();
     noteGain.gain.setValueAtTime(0.0001, startTime);
-    noteGain.gain.linearRampToValueAtTime(vel * 0.34, startTime + 0.009);
-    noteGain.gain.exponentialRampToValueAtTime(vel * 0.14, startTime + Math.min(0.22, totalDur * 0.4));
+    noteGain.gain.linearRampToValueAtTime(peakAmp, startTime + 0.008);
+    noteGain.gain.exponentialRampToValueAtTime(Math.max(0.001, sustainAmp), startTime + Math.min(0.24, totalDur * 0.38));
     noteGain.gain.exponentialRampToValueAtTime(0.0001, startTime + totalDur);
 
     const filter = ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    const bright = Math.min(7200, freq * (2.6 + vel * 4.5));
+    // Keep bass filter floor high enough (1250 -> 580 Hz) so 2nd-5th bass harmonics sing clearly on all speakers
+    const minAttackCutoff = isDeepBass ? 1450 : isBass ? 1200 : 700;
+    const minDecayCutoff = isDeepBass ? 620 : isBass ? 520 : 420;
+    const bright = Math.min(7200, Math.max(minAttackCutoff, freq * (3.0 + vel * 4.8)));
     filter.frequency.setValueAtTime(bright, startTime);
-    filter.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.4), startTime + totalDur * 0.85);
+    filter.frequency.exponentialRampToValueAtTime(Math.max(minDecayCutoff, freq * 1.8), startTime + totalDur * 0.85);
     filter.Q.value = 0.7;
 
     noteGain.connect(filter);
     filter.connect(this.masterGain);
 
-    // 3 warm piano partials (fundamental + 2nd harmonic + gentle 3rd harmonic)
-    const partials: Array<{ ratio: number; type: OscillatorType; gain: number; detune: number }> = [
-      { ratio: 1.0, type: 'triangle', gain: 0.78, detune: 0 },
-      { ratio: 2.0, type: 'sine', gain: 0.24 * vel, detune: 1.4 },
-      { ratio: 3.0, type: 'sine', gain: 0.08 * vel, detune: -1.8 },
-    ];
+    // Real acoustic grand piano bass strings are rich in 2nd-5th harmonics (often stronger than the 65-130 Hz fundamental)
+    const partials: Array<{ ratio: number; type: OscillatorType; gain: number; detune: number }> = isDeepBass
+      ? [
+          { ratio: 1.0, type: 'triangle', gain: 0.62, detune: 0 },
+          { ratio: 2.0, type: 'triangle', gain: 0.56, detune: 1.2 },
+          { ratio: 3.0, type: 'sine', gain: 0.34, detune: -1.4 },
+          { ratio: 4.0, type: 'sine', gain: 0.22 * (0.65 + 0.35 * vel), detune: 2.1 },
+          { ratio: 5.0, type: 'sine', gain: 0.13 * vel, detune: -2.5 },
+        ]
+      : isBass
+        ? [
+            { ratio: 1.0, type: 'triangle', gain: 0.70, detune: 0 },
+            { ratio: 2.0, type: 'triangle', gain: 0.44, detune: 1.3 },
+            { ratio: 3.0, type: 'sine', gain: 0.24, detune: -1.6 },
+            { ratio: 4.0, type: 'sine', gain: 0.12 * vel, detune: 1.9 },
+          ]
+        : [
+            { ratio: 1.0, type: 'triangle', gain: 0.78, detune: 0 },
+            { ratio: 2.0, type: 'sine', gain: 0.26 * vel, detune: 1.4 },
+            { ratio: 3.0, type: 'sine', gain: 0.09 * vel, detune: -1.8 },
+          ];
 
     for (const p of partials) {
       const osc = ctx.createOscillator();
@@ -201,76 +226,88 @@ export class PianoPlayer {
     if (!events.length) return;
 
     const ctx = this.ensureContext();
-    const clampedStart = Math.max(0, Math.min(Math.max(0, totalDurationSec - 0.05), startOffsetSec));
+    const sessionId = ++this.playSessionId;
     this.isPlaying = true;
     this.onProgress = onProgress;
-    const scale = this.tempoScale;
-    const baseCtxTime = ctx.currentTime + 0.05;
-    this.startPerfMs = performance.now() + 50;
 
-    // Advance cursor to the first note at or after clampedStart (15ms tolerance for chord rolls)
-    let cursor = 0;
-    while (cursor < events.length && events[cursor].time < clampedStart - 0.015) {
-      cursor += 1;
-    }
+    const begin = () => {
+      if (!this.isPlaying || sessionId !== this.playSessionId) return;
 
-    const chunkSec = 1.5;
+      const clampedStart = Math.max(0, Math.min(Math.max(0, totalDurationSec - 0.05), startOffsetSec));
+      const scale = this.tempoScale;
+      const baseCtxTime = ctx.currentTime + 0.05;
 
-    const scheduleChunk = (windowStartRelSec: number) => {
-      if (!this.isPlaying) return;
-      const windowEndRelSec = windowStartRelSec + chunkSec;
-      while (cursor < events.length) {
-        const ev = events[cursor];
-        const relScaled = Math.max(0, (ev.time - clampedStart) / scale);
-        if (relScaled >= windowEndRelSec) break;
-        const muted =
-          (ev.hand === 'rh' && this.muteRh) ||
-          (ev.hand === 'lh' && this.muteLh) ||
-          (ev.hand === 'violin' && this.muteViolin);
-        if (!muted) {
-          if (ev.hand === 'violin') {
-            this.triggerViolinNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
-          } else {
-            this.triggerNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
-          }
-        }
+      // Advance cursor to the first note at or after clampedStart (15ms tolerance for chord rolls)
+      let cursor = 0;
+      while (cursor < events.length && events[cursor].time < clampedStart - 0.015) {
         cursor += 1;
       }
-      if (cursor < events.length && this.isPlaying) {
-        const elapsedRel = (performance.now() - this.startPerfMs) / 1000;
-        const nextDelayMs = Math.max(100, (windowEndRelSec - 0.35 - elapsedRel) * 1000);
-        const tid = window.setTimeout(() => scheduleChunk(windowEndRelSec), nextDelayMs);
-        this.timers.push(tid);
-      }
-    };
 
-    scheduleChunk(0);
+      const chunkSec = 1.5;
 
-    // 60fps continuous score-time & measure progress animation loop
-    const tick = () => {
-      if (!this.isPlaying) return;
-      const elapsedRelSec = Math.max(0, (performance.now() - this.startPerfMs) / 1000);
-      const currentScoreSec = clampedStart + elapsedRelSec * scale;
-      if (currentScoreSec >= totalDurationSec + 0.45) {
-        this.haltInternal();
-        onProgress(1, 0, 0, false);
-        return;
-      }
-      let activeMeasure = 1;
-      for (let i = 0; i < events.length; i++) {
-        if (events[i].time <= currentScoreSec + 0.01) {
-          activeMeasure = events[i].measure;
-        } else {
-          break;
+      const scheduleChunk = (windowStartRelSec: number) => {
+        if (!this.isPlaying || sessionId !== this.playSessionId) return;
+        const windowEndRelSec = windowStartRelSec + chunkSec;
+        while (cursor < events.length) {
+          const ev = events[cursor];
+          const relScaled = Math.max(0, (ev.time - clampedStart) / scale);
+          if (relScaled >= windowEndRelSec) break;
+          const muted =
+            (ev.hand === 'rh' && this.muteRh) ||
+            (ev.hand === 'lh' && this.muteLh) ||
+            (ev.hand === 'violin' && this.muteViolin);
+          if (!muted) {
+            if (ev.hand === 'violin') {
+              this.triggerViolinNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
+            } else {
+              this.triggerNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
+            }
+          }
+          cursor += 1;
         }
-      }
-      onProgress(activeMeasure, Math.min(totalDurationSec, currentScoreSec), Math.min(totalDurationSec, currentScoreSec) / scale, true);
+        if (cursor < events.length && this.isPlaying && sessionId === this.playSessionId) {
+          const elapsedRel = Math.max(0, ctx.currentTime - baseCtxTime);
+          const nextDelayMs = Math.max(100, (windowEndRelSec - 0.35 - elapsedRel) * 1000);
+          const tid = window.setTimeout(() => scheduleChunk(windowEndRelSec), nextDelayMs);
+          this.timers.push(tid);
+        }
+      };
+
+      scheduleChunk(0);
+
+      // 60fps continuous score-time loop locked directly to WebAudio's hardware clock (ctx.currentTime)
+      const tick = () => {
+        if (!this.isPlaying || sessionId !== this.playSessionId) return;
+        const elapsedRelSec = Math.max(0, ctx.currentTime - baseCtxTime);
+        const currentScoreSec = clampedStart + elapsedRelSec * scale;
+        if (currentScoreSec >= totalDurationSec + 0.45) {
+          this.haltInternal();
+          onProgress(1, 0, 0, false);
+          return;
+        }
+        let activeMeasure = 1;
+        for (let i = 0; i < events.length; i++) {
+          if (events[i].time <= currentScoreSec + 0.01) {
+            activeMeasure = events[i].measure;
+          } else {
+            break;
+          }
+        }
+        onProgress(activeMeasure, Math.min(totalDurationSec, currentScoreSec), Math.min(totalDurationSec, currentScoreSec) / scale, true);
+        this.rafId = requestAnimationFrame(tick);
+      };
       this.rafId = requestAnimationFrame(tick);
     };
-    this.rafId = requestAnimationFrame(tick);
+
+    if (ctx.state === 'suspended') {
+      void ctx.resume().then(begin).catch(begin);
+    } else {
+      begin();
+    }
   }
 
   private haltInternal() {
+    this.playSessionId += 1;
     this.isPlaying = false;
     for (const t of this.timers) {
       clearTimeout(t);
