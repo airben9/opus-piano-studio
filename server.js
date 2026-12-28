@@ -305,7 +305,7 @@ app.post('/api/arrange', async (req, res) => {
 /** Stage 1 + 2 + 3: Full Neural Transcription (MDX-Net + FCPE + Basic Pitch) -> Arrangement + MusicXML */
 app.post(
   '/api/transcribe-neural',
-  express.raw({ type: 'application/octet-stream', limit: '28mb' }),
+  express.raw({ type: 'application/octet-stream', limit: '30mb' }),
   async (req, res) => {
     try {
       const user = await verifyBearerToken(req);
@@ -341,7 +341,7 @@ app.post(
       const pedalMarkings = String(req.headers['x-opus-pedal'] ?? req.query.pedalMarkings ?? 'false') === 'true';
       const chordSymbols = String(req.headers['x-opus-chords'] ?? req.query.chordSymbols ?? 'true') !== 'false';
       const fingeringHints = String(req.headers['x-opus-fingering'] ?? req.query.fingeringHints ?? 'false') === 'true';
-      const maxBars = Math.max(8, Math.min(64, Number(req.headers['x-opus-max-bars'] || req.query.maxBars || 48)));
+      const maxBars = Math.max(8, Math.min(240, Number(req.headers['x-opus-max-bars'] || req.query.maxBars || 220)));
 
       let customStyle = null;
       const customHeader = req.headers['x-opus-custom-style'];
@@ -387,7 +387,7 @@ app.post('/api/engrave-pdf', async (req, res) => {
     if (!(await ensureNotBudgetPaused(res))) return;
 
     const { musicXml, title } = req.body || {};
-    if (!musicXml || typeof musicXml !== 'string' || musicXml.length > 400000) {
+    if (!musicXml || typeof musicXml !== 'string' || musicXml.length > 2500000) {
       res.status(400).json({ error: 'Valid MusicXML score data is required for PDF engraving.' });
       return;
     }
@@ -417,6 +417,9 @@ if (fs.existsSync(distDir)) {
   });
 }
 
-app.listen(PORT, HOST, () => {
+const httpServer = app.listen(PORT, HOST, () => {
   console.log(`Opus Piano Studio listening on http://localhost:${PORT}`);
 });
+// Allow up to 10 minutes for full-song (up to 6:00) CPU neural transcription
+httpServer.requestTimeout = 600_000;
+httpServer.headersTimeout = 610_000;

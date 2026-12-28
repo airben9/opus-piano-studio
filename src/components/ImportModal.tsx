@@ -19,7 +19,7 @@ interface ImportModalProps {
   onSelectDemo: (demo: LeadSheet) => void;
 }
 
-const MAX_RECORD_SEC = 95;
+const MAX_RECORD_SEC = 360;
 const VU_BAR_COUNT = 16;
 
 function formatTimer(sec: number): string {
@@ -351,7 +351,11 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                 <>
                   <div className="record-status-row">
                     <strong className="record-ready-label">
-                      Captured {recordedResult.durationSec.toFixed(1)}s stereo studio WAV
+                      Captured{' '}
+                      {recordedResult.durationSec >= 60
+                        ? formatTimer(recordedResult.durationSec)
+                        : `${recordedResult.durationSec.toFixed(1)}s`}{' '}
+                      stereo studio WAV
                     </strong>
                     <button
                       type="button"
@@ -386,8 +390,8 @@ export const ImportModal: React.FC<ImportModalProps> = ({
                   </button>
                   <p className="muted-caption record-hint">
                     {recordSource === 'tab'
-                      ? 'Pick your YouTube Music or Spotify tab, check "Also share tab audio", then press Play (up to 95s; silence is trimmed automatically).'
-                      : 'Voice noise-cancellation is disabled automatically for clean musical capture (up to 95s).'}
+                      ? 'Pick your YouTube Music or Spotify tab, check "Also share tab audio", then press Play (up to 6:00 full song; silence is trimmed automatically).'
+                      : 'Voice noise-cancellation is disabled automatically for clean musical capture (up to 6:00 full song).'}
                   </p>
                 </>
               )}
@@ -424,7 +428,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             >
               {isTranscribing
                 ? transcribeStatus || 'Processing…'
-                : 'Transcribe & Arrange for Piano'}
+                : 'Transcribe & Arrange'}
             </button>
           </form>
         ) : (
@@ -454,7 +458,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
               ) : (
                 <>
                   <strong>Choose or drop MP3, WAV, M4A, or FLAC</strong>
-                  <span>Decoded at full fidelity — isolates lead melody, chords, key &amp; form cleanly</span>
+                  <span>Up to 6:00 full song — isolates lead melody, chords, key &amp; form cleanly</span>
                 </>
               )}
             </div>
@@ -490,7 +494,7 @@ export const ImportModal: React.FC<ImportModalProps> = ({
             >
               {isTranscribing
                 ? transcribeStatus || 'Processing…'
-                : 'Transcribe & Arrange for Piano'}
+                : 'Transcribe & Arrange'}
             </button>
           </form>
         )}

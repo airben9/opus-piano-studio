@@ -55,8 +55,8 @@ class OpusPcmCaptureProcessor extends AudioWorkletProcessor {
 registerProcessor('opus-pcm-capture', OpusPcmCaptureProcessor);
 `;
 
-function concatFloat32(chunks: Float32Array[], totalLen: number): Float32Array {
-  const out = new Float32Array(totalLen);
+function concatInt16(chunks: Int16Array[], totalLen: number): Int16Array {
+  const out = new Int16Array(totalLen);
   let off = 0;
   for (const c of chunks) {
     out.set(c, off);
@@ -65,33 +65,51 @@ function concatFloat32(chunks: Float32Array[], totalLen: number): Float32Array {
   return out;
 }
 
-/** Encode stereo Float32 PCM arrays into a standard 16-bit PCM WAV Blob (with gentle dead-air trimming) */
+function floatToInt16Chunk(src: Float32Array): Int16Array {
+  const out = new Int16Array(src.length);
+  for (let i = 0; i < src.length; i++) {
+    const s = src[i] < -1 ? -1 : src[i] > 1 ? 1 : src[i];
+    out[i] = Math.round(s * 32767);
+  }
+  return out;
+}
+
+/** Encode stereo Int16 PCM arrays into a standard 16-bit PCM WAV Blob (with gentle dead-air trimming) */
 function encodeStereoWav(
-  rawL: Float32Array,
-  rawR: Float32Array,
+  rawL: Int16Array,
+  rawR: Int16Array,
   sampleRate: number
 ): { blob: Blob; durationSec: number; hadSignal: boolean; peakLevel: number } {
   const len = Math.min(rawL.length, rawR.length);
-  let peakLevel = 0;
+  let peakInt = 0;
   for (let i = 0; i < len; i++) {
-    const a = Math.max(Math.abs(rawL[i]), Math.abs(rawR[i]));
-    if (a > peakLevel) peakLevel = a;
+    const al = rawL[i] < 0 ? -rawL[i] : rawL[i];
+    const ar = rawR[i] < 0 ? -rawR[i] : rawR[i];
+    const a = al > ar ? al : ar;
+    if (a > peakInt) peakInt = a;
   }
 
+  const peakLevel = peakInt / 32768;
   const hadSignal = peakLevel >= 0.008;
 
   // Trim leading silence (e.g. time spent switching to YouTube Music tab & pressing Play) while keeping 80ms pre-roll
   let startIdx = 0;
   let endIdx = len;
   if (hadSignal) {
-    const leadThresh = Math.max(0.008, peakLevel * 0.03);
-    const tailThresh = Math.max(0.005, peakLevel * 0.015);
-    while (startIdx < len && Math.max(Math.abs(rawL[startIdx]), Math.abs(rawR[startIdx])) < leadThresh) {
+    const leadThresh = Math.max(262, Math.floor(peakInt * 0.03));
+    const tailThresh = Math.max(164, Math.floor(peakInt * 0.015));
+    while (
+      startIdx < len &&
+      Math.max(Math.abs(rawL[startIdx]), Math.abs(rawR[startIdx])) < leadThresh
+    ) {
       startIdx++;
     }
     startIdx = Math.max(0, startIdx - Math.floor(sampleRate * 0.08));
 
-    while (endIdx > startIdx + sampleRate && Math.max(Math.abs(rawL[endIdx - 1]), Math.abs(rawR[endIdx - 1])) < tailThresh) {
+    while (
+      endIdx > startIdx + sampleRate &&
+      Math.max(Math.abs(rawL[endIdx - 1]), Math.abs(rawR[endIdx - 1])) < tailThresh
+    ) {
       endIdx--;
     }
     endIdx = Math.min(len, endIdx + Math.floor(sampleRate * 0.25));
@@ -124,10 +142,10 @@ function encodeStereoWav(
 
   let pos = 44;
   for (let i = startIdx; i < endIdx; i++) {
-    const l = Math.max(-1, Math.min(1, rawL[i] * gain));
-    const r = Math.max(-1, Math.min(1, rawR[i] * gain));
-    view.setInt16(pos, Math.round(l * 32767), true);
-    view.setInt16(pos + 2, Math.round(r * 32767), true);
+    const l = Math.max(-32767, Math.min(32767, Math.round(rawL[i] * gain)));
+    const r = Math.max(-32767, Math.min(32767, Math.round(rawR[i] * gain)));
+    view.setInt16(pos, l, true);
+    view.setInt16(pos + 2, r, true);
     pos += 4;
   }
 
@@ -149,16 +167,16 @@ export class StudioAudioRecorder {
   private rafId: number | null = null;
   private tickTimer: number | null = null;
 
-  private chunksL: Float32Array[] = [];
-  private chunksR: Float32Array[] = [];
+  private chunksL: Int16Array[] = [];
+  private chunksR: Int16Array[] = [];
   private totalSamples = 0;
   private sampleRate = 44100;
   private startedAtMs = 0;
-  private maxDurationSec = 95;
+  private maxDurationSec = 360;
   private recording = false;
   private callbacks: RecorderCallbacks = {};
 
-  async start(source: RecordingSource, callbacks: RecorderCallbacks = {}, maxDurationSec = 95): Promise<void> {
+  async start(source: RecordingSource, callbacks: RecorderCallbacks = {}, maxDurationSec = 360): Promise<void> {
     this.cleanup();
     this.callbacks = callbacks;
     this.maxDurationSec = maxDurationSec;
@@ -244,8 +262,8 @@ export class StudioAudioRecorder {
         worklet.port.onmessage = (evt) => {
           if (!this.recording) return;
           const [l, r] = evt.data as [Float32Array, Float32Array];
-          this.chunksL.push(l);
-          this.chunksR.push(r);
+          this.chunksL.push(floatToInt16Chunk(l));
+          this.chunksR.push(floatToInt16Chunk(r));
           this.totalSamples += l.length;
         };
         srcNode.connect(worklet);
@@ -264,13 +282,9 @@ export class StudioAudioRecorder {
         if (!this.recording) return;
         const inL = e.inputBuffer.getChannelData(0);
         const inR = e.inputBuffer.numberOfChannels > 1 ? e.inputBuffer.getChannelData(1) : inL;
-        const copyL = new Float32Array(inL.length);
-        const copyR = new Float32Array(inR.length);
-        copyL.set(inL);
-        copyR.set(inR);
-        this.chunksL.push(copyL);
-        this.chunksR.push(copyR);
-        this.totalSamples += copyL.length;
+        this.chunksL.push(floatToInt16Chunk(inL));
+        this.chunksR.push(floatToInt16Chunk(inR));
+        this.totalSamples += inL.length;
       };
       srcNode.connect(processor);
       processor.connect(silentGain);
@@ -310,7 +324,7 @@ export class StudioAudioRecorder {
     };
     this.rafId = window.requestAnimationFrame(pollLevel);
 
-    // Timer + max duration guard (95s)
+    // Timer + max duration guard (up to 6:00)
     this.tickTimer = window.setInterval(() => {
       if (!this.recording) return;
       const elapsed = (performance.now() - this.startedAtMs) / 1000;
@@ -327,8 +341,8 @@ export class StudioAudioRecorder {
     this.recording = false;
 
     const sr = this.sampleRate;
-    const rawL = concatFloat32(this.chunksL, this.totalSamples);
-    const rawR = concatFloat32(this.chunksR, this.totalSamples);
+    const rawL = concatInt16(this.chunksL, this.totalSamples);
+    const rawR = concatInt16(this.chunksR, this.totalSamples);
 
     this.cleanup();
 

@@ -553,9 +553,14 @@ export async function extractLeadSheetFromFile(
 
 /**
  * Decode any browser-supported audio file (MP3, WAV, M4A, FLAC, OGG) via WebAudio
- * and encode a clean 44.1 kHz stereo 16-bit PCM WAV ArrayBuffer for server-side neural MIR.
+ * and encode a clean stereo 16-bit PCM WAV ArrayBuffer for server-side neural MIR.
+ * Supports full-length songs up to 6 minutes (360s) by selecting the highest stereo
+ * sample rate (44.1 / 32 / 22.05 / 18 kHz) that fits safely under the 32 MiB HTTP limit.
  */
-export async function encodeAudioFileToWavBuffer(file: File, maxSec = 100): Promise<ArrayBuffer> {
+export async function encodeAudioFileToWavBuffer(
+  file: File,
+  maxSec = 360
+): Promise<{ wavBuffer: ArrayBuffer; durationSec: number; sampleRate: number }> {
   const rawBuf = await file.arrayBuffer();
   const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
   const ctx = new AudioCtx();
@@ -566,15 +571,82 @@ export async function encodeAudioFileToWavBuffer(file: File, maxSec = 100): Prom
     await ctx.close().catch(() => {});
   }
 
-  const targetSr = 44100;
   const srcSr = decoded.sampleRate;
   const srcLen = Math.min(decoded.length, Math.floor(srcSr * maxSec));
+  const durationSec = srcLen / srcSr;
+
+  // Keep 16-bit stereo WAV safely under 26.5 MB (well below Cloud Run's 32 MiB HTTP/1.1 cap)
+  let targetSr = 44100;
+  if (durationSec > 295) {
+    targetSr = 18000; // <= 25.9 MB for 6:00 (9 kHz Nyquist — well above C8 = 4,186 Hz)
+  } else if (durationSec > 200) {
+    targetSr = 22050; // <= 26.0 MB for 4:55 (11 kHz Nyquist)
+  } else if (durationSec > 145) {
+    targetSr = 32000; // <= 25.6 MB for 3:20 (16 kHz Nyquist)
+  }
+
   const outFrames = Math.max(1, Math.floor((srcLen * targetSr) / srcSr));
+  let outL: Float32Array;
+  let outR: Float32Array;
 
-  const srcL = decoded.getChannelData(0);
-  const srcR = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : srcL;
+  // Use browser OfflineAudioContext for band-limited anti-aliased resampling when downsampling
+  if (targetSr !== srcSr && typeof OfflineAudioContext !== 'undefined') {
+    try {
+      const trimmed = new AudioBuffer({
+        length: srcLen,
+        numberOfChannels: Math.min(2, decoded.numberOfChannels),
+        sampleRate: srcSr,
+      });
+      trimmed.copyToChannel(decoded.getChannelData(0).subarray(0, srcLen), 0);
+      if (trimmed.numberOfChannels > 1) {
+        trimmed.copyToChannel(decoded.getChannelData(1).subarray(0, srcLen), 1);
+      }
+      const offline = new OfflineAudioContext(2, outFrames, targetSr);
+      const srcNode = offline.createBufferSource();
+      srcNode.buffer = trimmed;
+      srcNode.connect(offline.destination);
+      srcNode.start(0);
+      const rendered = await offline.startRendering();
+      outL = rendered.getChannelData(0);
+      outR = rendered.numberOfChannels > 1 ? rendered.getChannelData(1) : outL;
+    } catch {
+      const srcL = decoded.getChannelData(0);
+      const srcR = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : srcL;
+      outL = new Float32Array(outFrames);
+      outR = new Float32Array(outFrames);
+      const ratio = srcSr / targetSr;
+      for (let i = 0; i < outFrames; i++) {
+        const x = i * ratio;
+        const x0 = Math.floor(x);
+        const x1 = Math.min(srcLen - 1, x0 + 1);
+        const frac = x - x0;
+        outL[i] = srcL[x0] * (1 - frac) + srcL[x1] * frac;
+        outR[i] = srcR[x0] * (1 - frac) + srcR[x1] * frac;
+      }
+    }
+  } else {
+    const srcL = decoded.getChannelData(0);
+    const srcR = decoded.numberOfChannels > 1 ? decoded.getChannelData(1) : srcL;
+    if (targetSr === srcSr) {
+      outL = srcL.subarray(0, outFrames);
+      outR = srcR.subarray(0, outFrames);
+    } else {
+      outL = new Float32Array(outFrames);
+      outR = new Float32Array(outFrames);
+      const ratio = srcSr / targetSr;
+      for (let i = 0; i < outFrames; i++) {
+        const x = i * ratio;
+        const x0 = Math.floor(x);
+        const x1 = Math.min(srcLen - 1, x0 + 1);
+        const frac = x - x0;
+        outL[i] = srcL[x0] * (1 - frac) + srcL[x1] * frac;
+        outR[i] = srcR[x0] * (1 - frac) + srcR[x1] * frac;
+      }
+    }
+  }
 
-  const dataBytes = outFrames * 2 * 2; // stereo, 16-bit
+  const finalFrames = Math.min(outL.length, outR.length);
+  const dataBytes = finalFrames * 2 * 2; // stereo, 16-bit
   const wav = new ArrayBuffer(44 + dataBytes);
   const view = new DataView(wav);
 
@@ -595,20 +667,15 @@ export async function encodeAudioFileToWavBuffer(file: File, maxSec = 100): Prom
   writeStr(36, 'data');
   view.setUint32(40, dataBytes, true);
 
-  const ratio = srcSr / targetSr;
   let pos = 44;
-  for (let i = 0; i < outFrames; i++) {
-    const x = i * ratio;
-    const x0 = Math.floor(x);
-    const x1 = Math.min(srcLen - 1, x0 + 1);
-    const frac = x - x0;
-    const l = Math.max(-1, Math.min(1, srcL[x0] * (1 - frac) + srcL[x1] * frac));
-    const r = Math.max(-1, Math.min(1, srcR[x0] * (1 - frac) + srcR[x1] * frac));
+  for (let i = 0; i < finalFrames; i++) {
+    const l = Math.max(-1, Math.min(1, outL[i]));
+    const r = Math.max(-1, Math.min(1, outR[i]));
     view.setInt16(pos, Math.round(l * 32767), true);
     view.setInt16(pos + 2, Math.round(r * 32767), true);
     pos += 4;
   }
 
-  return wav;
+  return { wavBuffer: wav, durationSec, sampleRate: targetSr };
 }
 

@@ -335,6 +335,28 @@ export default function App() {
       arrangement.instrumentation === 'violin_piano'
         ? `${arrangement.styleName} · Vln G${arrangement.violinGrade ?? violinGrade} & Pno`
         : arrangement.styleName;
+    const rawLeadSheetJson = JSON.stringify(leadSheet);
+    const rawArrangementJson = JSON.stringify(arrangement);
+    const needsCompactStorage =
+      rawArrangementJson.length > 290000 ||
+      musicXml.length > 290000 ||
+      lilypondSource.length > 190000;
+
+    const storedArrangementJson = needsCompactStorage
+      ? JSON.stringify({
+          title: arrangement.title,
+          artist: arrangement.artist,
+          styleId: arrangement.styleId,
+          styleName: arrangement.styleName,
+          instrumentation: arrangement.instrumentation || instrumentation,
+          henleGrade: arrangement.henleGrade,
+          violinGrade: arrangement.violinGrade ?? violinGrade,
+          chordSymbols: arrangement.chordSymbols !== false,
+          fingeringHints: Boolean(arrangement.fingeringHints),
+          compactReconstruct: true,
+        })
+      : rawArrangementJson;
+
     const payload: Omit<ScoreDocument, 'id'> = {
       ownerId: currentUser.uid,
       title: leadSheet.title.slice(0, 180),
@@ -349,11 +371,11 @@ export default function App() {
       keySignature: leadSheet.keySignature,
       tempoBpm: leadSheet.tempoBpm,
       timeSignature: leadSheet.timeSignature,
-      measureCount: leadSheet.measures.length,
-      leadSheetJson: JSON.stringify(leadSheet),
-      arrangementJson: JSON.stringify(arrangement),
-      musicXml,
-      lilypondSource,
+      measureCount: Math.min(256, leadSheet.measures.length),
+      leadSheetJson: rawLeadSheetJson,
+      arrangementJson: storedArrangementJson,
+      musicXml: needsCompactStorage ? '__REARRANGE__' : musicXml,
+      lilypondSource: needsCompactStorage ? '__REARRANGE__' : lilypondSource,
       createdAt: now,
       updatedAt: now,
     };
@@ -385,24 +407,47 @@ export default function App() {
   const handleLoadSavedScore = (sc: ScoreDocument) => {
     try {
       const ls = JSON.parse(sc.leadSheetJson) as LeadSheet;
-      const arr = JSON.parse(sc.arrangementJson) as ArrangementData;
+      const arr = JSON.parse(sc.arrangementJson) as ArrangementData & { compactReconstruct?: boolean };
+      const nextInstr: InstrumentationMode = arr.instrumentation === 'violin_piano' ? 'violin_piano' : 'piano';
+      const nextVlnGrade = typeof arr.violinGrade === 'number' ? arr.violinGrade : violinGrade;
+      const nextHandSpan = sc.maxHandSpan || 14;
+      const nextPedal = Boolean(sc.pedalMarkings);
+      const nextChords = arr.chordSymbols !== false;
+      const nextFingering = Boolean(arr.fingeringHints);
+
       setActiveScoreId(sc.id);
       setSourceType(sc.sourceType);
       setSourceUrl(sc.sourceUrl || '');
       setLeadSheet(ls);
-      setArrangement(arr);
-      setMusicXml(sc.musicXml);
-      setLilypondSource(sc.lilypondSource);
-      setInstrumentation(arr.instrumentation === 'violin_piano' ? 'violin_piano' : 'piano');
+      setInstrumentation(nextInstr);
       setStyleId(sc.styleId);
       setHenleGrade(sc.henleGrade);
-      if (typeof arr.violinGrade === 'number') setViolinGrade(arr.violinGrade);
-      setMaxHandSpan(sc.maxHandSpan || 14);
-      setPedalMarkings(Boolean(sc.pedalMarkings));
-      setChordSymbols(arr.chordSymbols !== false);
-      setFingeringHints(Boolean(arr.fingeringHints));
+      setViolinGrade(nextVlnGrade);
+      setMaxHandSpan(nextHandSpan);
+      setPedalMarkings(nextPedal);
+      setChordSymbols(nextChords);
+      setFingeringHints(nextFingering);
       setCenterTab('score');
       setMobilePane('score');
+
+      if (sc.musicXml === '__REARRANGE__' || arr.compactReconstruct) {
+        void runArrange(
+          ls,
+          sc.styleId,
+          sc.henleGrade,
+          nextHandSpan,
+          nextPedal,
+          customStyles,
+          nextChords,
+          nextFingering,
+          nextInstr,
+          nextVlnGrade
+        );
+      } else {
+        setArrangement(arr);
+        setMusicXml(sc.musicXml);
+        setLilypondSource(sc.lilypondSource);
+      }
     } catch {
       setErrorBanner('Could not parse saved score data.');
     }
@@ -472,14 +517,18 @@ export default function App() {
 
     setIsTranscribing(true);
     setImportError(null);
-    setTranscribeStatus('Decoding audio file at studio fidelity…');
+    setTranscribeStatus('Decoding audio at studio fidelity…');
 
     try {
       const cleanTitle = (title || file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ')).trim() || 'Untitled Piece';
       const cleanArtist = (artist || 'Original Recording').trim();
-      const wavBuf = await encodeAudioFileToWavBuffer(file, 95);
+      const { wavBuffer, durationSec } = await encodeAudioFileToWavBuffer(file, 360);
 
-      setTranscribeStatus('Separating vocals & instruments, tracking melody, beats & chords (15–45s)…');
+      setTranscribeStatus(
+        durationSec > 120
+          ? 'Separating vocals & instruments, tracking full-song melody & chords (~1–3 min)…'
+          : 'Separating vocals & instruments, tracking melody, beats & chords (15–45s)…'
+      );
       const idToken = await currentUser.getIdToken();
       const customObj = customStyles.find((c) => c.id === styleId) || null;
       const headers: Record<string, string> = {
@@ -495,7 +544,7 @@ export default function App() {
         'X-Opus-Pedal': String(pedalMarkings),
         'X-Opus-Chords': String(chordSymbols),
         'X-Opus-Fingering': String(fingeringHints),
-        'X-Opus-Max-Bars': '48',
+        'X-Opus-Max-Bars': '220',
       };
       if (customObj) {
         const bytes = new TextEncoder().encode(JSON.stringify(customObj));
@@ -507,7 +556,7 @@ export default function App() {
       const resp = await fetch('/api/transcribe-neural', {
         method: 'POST',
         headers,
-        body: wavBuf,
+        body: wavBuffer,
       });
       const data = await resp.json();
       if (!resp.ok) {
