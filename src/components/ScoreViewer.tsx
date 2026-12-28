@@ -165,7 +165,7 @@ interface VerovioLayoutConfig {
   spacingStaff: number;
 }
 
-function computeVerovioLayout(containerWidth: number, baseScale: number): VerovioLayoutConfig {
+function computeVerovioLayout(containerWidth: number, baseScale: number, isChamber = false): VerovioLayoutConfig {
   if (containerWidth < 540) {
     // Phone portrait: narrow pageWidth (~960-1180) so 2 spacious measures fill 100% of screen width
     // Keep generous left margin (68) so the grand-staff curly brace and rehearsal marks never clip
@@ -173,13 +173,13 @@ function computeVerovioLayout(containerWidth: number, baseScale: number): Verovi
     return {
       pageWidth,
       pageHeight: 2450,
-      effectiveScale: Math.max(34, Math.min(62, baseScale + 6)),
-      pageMarginLeft: 68,
+      effectiveScale: Math.max(32, Math.min(60, baseScale + (isChamber ? 3 : 6))),
+      pageMarginLeft: isChamber ? 74 : 68,
       pageMarginRight: 28,
       pageMarginTop: 20,
       pageMarginBottom: 18,
-      spacingSystem: 12,
-      spacingStaff: 10,
+      spacingSystem: isChamber ? 10 : 12,
+      spacingStaff: isChamber ? 8 : 10,
     };
   }
   if (containerWidth < 680) {
@@ -188,26 +188,26 @@ function computeVerovioLayout(containerWidth: number, baseScale: number): Verovi
     return {
       pageWidth,
       pageHeight: 2750,
-      effectiveScale: Math.max(32, Math.min(60, baseScale + 2)),
-      pageMarginLeft: 60,
+      effectiveScale: Math.max(31, Math.min(58, baseScale + (isChamber ? -1 : 2))),
+      pageMarginLeft: isChamber ? 66 : 60,
       pageMarginRight: 36,
       pageMarginTop: 26,
       pageMarginBottom: 22,
-      spacingSystem: 12,
-      spacingStaff: 10,
+      spacingSystem: isChamber ? 10 : 12,
+      spacingStaff: isChamber ? 8 : 10,
     };
   }
   // Desktop print-like A4 proportions
   return {
     pageWidth: 2100,
     pageHeight: 2970,
-    effectiveScale: baseScale,
-    pageMarginLeft: 50,
+    effectiveScale: isChamber ? Math.max(30, baseScale - 4) : baseScale,
+    pageMarginLeft: isChamber ? 56 : 50,
     pageMarginRight: 50,
     pageMarginTop: 40,
     pageMarginBottom: 40,
-    spacingSystem: 14,
-    spacingStaff: 11,
+    spacingSystem: isChamber ? 11 : 14,
+    spacingStaff: isChamber ? 9 : 11,
   };
 }
 
@@ -256,6 +256,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
   const [tempoScale, setTempoScale] = useState(1.0);
   const [muteRh, setMuteRh] = useState(false);
   const [muteLh, setMuteLh] = useState(false);
+  const [muteViolin, setMuteViolin] = useState(false);
 
   useEffect(() => {
     playerRef.current = new PianoPlayer();
@@ -379,7 +380,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
       isPlayingRef.current = true;
       updatePlayheadVisual(clamped, true, false);
 
-      playerRef.current.setHandMute(muteRh, muteLh);
+      playerRef.current.setHandMute(muteRh, muteLh, muteViolin);
       playerRef.current.setTempoScale(activeScale);
       playerRef.current.play(
         arrangement.playbackEvents,
@@ -400,7 +401,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
         clamped
       );
     },
-    [arrangement, tempoScale, muteRh, muteLh, updatePlayheadVisual, clearPlayheadVisual]
+    [arrangement, tempoScale, muteRh, muteLh, muteViolin, updatePlayheadVisual, clearPlayheadVisual]
   );
 
   // Stop playback when arrangement / MusicXML changes
@@ -416,8 +417,8 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
   }, [musicXml, clearPlayheadVisual]);
 
   useEffect(() => {
-    playerRef.current?.setHandMute(muteRh, muteLh);
-  }, [muteRh, muteLh]);
+    playerRef.current?.setHandMute(muteRh, muteLh, muteViolin);
+  }, [muteRh, muteLh, muteViolin]);
 
   useEffect(() => {
     playerRef.current?.setTempoScale(tempoScale);
@@ -433,7 +434,8 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
     setRenderingScore(true);
     setRenderError(null);
 
-    const layout = computeVerovioLayout(layoutWidth, scale);
+    const isChamber = musicXml.includes('<part id="P2">');
+    const layout = computeVerovioLayout(layoutWidth, scale, isChamber);
 
     loadVerovioWasm()
       .then(() => {
@@ -731,7 +733,15 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
             className="btn-icon-primary"
             onClick={handleTogglePlay}
             disabled={!arrangement || isArranging}
-            title={isPlaying ? 'Pause playback' : scoreSec > 0 ? 'Resume from current position' : 'Audition arrangement on Concert Grand'}
+            title={
+              isPlaying
+                ? 'Pause playback'
+                : scoreSec > 0
+                  ? 'Resume from current position'
+                  : arrangement?.instrumentation === 'violin_piano'
+                    ? 'Audition Violin & Piano arrangement'
+                    : 'Audition arrangement on Concert Grand'
+            }
           >
             {isPlaying ? <Pause size={16} /> : <Play size={16} />}
             <span>{isPlaying ? 'Pause' : scoreSec > 0 ? 'Resume' : 'Listen'}</span>
@@ -755,7 +765,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
           </div>
         </div>
 
-        {/* Practice Controls: Tempo & Independent Hands (inline on desktop, toggleable drawer on mobile) */}
+        {/* Practice Controls: Tempo & Independent Parts/Hands (inline on desktop, toggleable drawer on mobile) */}
         <div className="practice-group">
           <label className="tempo-control" title="Practice playback speed">
             <span>{Math.round(tempoScale * 100)}%</span>
@@ -769,10 +779,22 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
             />
           </label>
 
+          {arrangement?.instrumentation === 'violin_piano' && (
+            <button
+              id="btn-mute-violin"
+              className={`hand-toggle ${muteViolin ? 'muted' : ''}`}
+              onClick={() => setMuteViolin((v) => !v)}
+              title="Toggle Violin audio (mute to play along on violin)"
+            >
+              {muteViolin ? <VolumeX size={13} /> : <Volume2 size={13} />}
+              <span>Vln</span>
+            </button>
+          )}
+
           <button
             className={`hand-toggle ${muteRh ? 'muted' : ''}`}
             onClick={() => setMuteRh((v) => !v)}
-            title="Toggle Right Hand audio for single-hand practice"
+            title="Toggle Piano Right Hand audio for single-hand practice"
           >
             {muteRh ? <VolumeX size={13} /> : <Volume2 size={13} />}
             <span>RH</span>
@@ -781,7 +803,7 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
           <button
             className={`hand-toggle ${muteLh ? 'muted' : ''}`}
             onClick={() => setMuteLh((v) => !v)}
-            title="Toggle Left Hand audio for single-hand practice"
+            title="Toggle Piano Left Hand audio for single-hand practice"
           >
             {muteLh ? <VolumeX size={13} /> : <Volume2 size={13} />}
             <span>LH</span>
@@ -919,7 +941,11 @@ export const ScoreViewer: React.FC<ScoreViewerProps> = ({
                 />
                 <footer className="page-folio">
                   <span>
-                    {arrangement?.title} — {arrangement?.styleName} (Henle Grade {arrangement?.henleGrade})
+                    {arrangement?.title} — {arrangement?.styleName} (
+                    {arrangement?.instrumentation === 'violin_piano'
+                      ? `Violin Grade ${arrangement.violinGrade ?? 5} · Piano Henle ${arrangement.henleGrade}`
+                      : `Henle Grade ${arrangement?.henleGrade}`}
+                    )
                   </span>
                   <span>Page {idx + 1} of {svgs.length}</span>
                 </footer>

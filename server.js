@@ -265,7 +265,18 @@ app.post('/api/arrange', async (req, res) => {
   try {
     if (!(await ensureNotBudgetPaused(res))) return;
 
-    const { leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, chordSymbols, fingeringHints, customStyle } = req.body || {};
+    const {
+      leadSheet,
+      styleId,
+      instrumentation,
+      henleGrade,
+      violinGrade,
+      maxHandSpan,
+      pedalMarkings,
+      chordSymbols,
+      fingeringHints,
+      customStyle,
+    } = req.body || {};
     if (!leadSheet || !Array.isArray(leadSheet.measures) || leadSheet.measures.length === 0) {
       res.status(400).json({ error: 'A valid lead sheet with measures is required.' });
       return;
@@ -273,7 +284,9 @@ app.post('/api/arrange', async (req, res) => {
 
     const arrangement = arrangeLeadSheet(leadSheet, {
       styleId: String(styleId || 'ghibli'),
+      instrumentation: instrumentation === 'violin_piano' ? 'violin_piano' : 'piano',
       henleGrade: Math.max(1, Math.min(9, Number(henleGrade || 6))),
+      violinGrade: Math.max(1, Math.min(9, Number(violinGrade || 5))),
       maxHandSpan: Math.max(10, Math.min(16, Number(maxHandSpan || 14))),
       pedalMarkings: Boolean(pedalMarkings),
       chordSymbols: chordSymbols !== false,
@@ -319,7 +332,11 @@ app.post(
       const title = safeDecode(req.headers['x-opus-title'] || req.query.title, 'Untitled Piece').slice(0, 140);
       const artist = safeDecode(req.headers['x-opus-artist'] || req.query.artist, 'Original Recording').slice(0, 120);
       const styleId = String(req.headers['x-opus-style-id'] || req.query.styleId || 'ghibli');
+      const instrumentation = String(req.headers['x-opus-instrumentation'] || req.query.instrumentation || 'piano') === 'violin_piano'
+        ? 'violin_piano'
+        : 'piano';
       const henleGrade = Math.max(1, Math.min(9, Number(req.headers['x-opus-henle'] || req.query.henleGrade || 6)));
+      const violinGrade = Math.max(1, Math.min(9, Number(req.headers['x-opus-violin-grade'] || req.query.violinGrade || 5)));
       const maxHandSpan = Math.max(10, Math.min(16, Number(req.headers['x-opus-span'] || req.query.maxHandSpan || 14)));
       const pedalMarkings = String(req.headers['x-opus-pedal'] ?? req.query.pedalMarkings ?? 'false') === 'true';
       const chordSymbols = String(req.headers['x-opus-chords'] ?? req.query.chordSymbols ?? 'true') !== 'false';
@@ -344,7 +361,9 @@ app.post(
 
       const arrangement = arrangeLeadSheet(leadSheet, {
         styleId,
+        instrumentation,
         henleGrade,
+        violinGrade,
         maxHandSpan,
         pedalMarkings,
         chordSymbols,

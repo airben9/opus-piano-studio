@@ -43,6 +43,7 @@ import type {
   BillingGuardState,
   BuiltinStyle,
   CustomStyleDoc,
+  InstrumentationMode,
   LeadSheet,
   ScoreDocument,
 } from './types';
@@ -68,8 +69,10 @@ export default function App() {
   const [lilypondSource, setLilypondSource] = useState<string>('');
 
   // Arrangement controls (default: Studio Ghibli #1 priority, Henle Grade 6 for advanced amateur pianist)
+  const [instrumentation, setInstrumentation] = useState<InstrumentationMode>('piano');
   const [styleId, setStyleId] = useState<string>('ghibli');
   const [henleGrade, setHenleGrade] = useState<number>(6);
+  const [violinGrade, setViolinGrade] = useState<number>(5);
   const [maxHandSpan, setMaxHandSpan] = useState<number>(14);
   const [pedalMarkings, setPedalMarkings] = useState<boolean>(false);
   const [chordSymbols, setChordSymbols] = useState<boolean>(true);
@@ -103,7 +106,9 @@ export default function App() {
       pedal: boolean,
       customStylesList: CustomStyleDoc[],
       showChords = true,
-      showFingering = false
+      showFingering = false,
+      targetInstrumentation: InstrumentationMode = 'piano',
+      targetViolinGrade = 5
     ) => {
       setIsArranging(true);
       setErrorBanner(null);
@@ -116,6 +121,8 @@ export default function App() {
             leadSheet: ls,
             styleId: targetStyleId,
             henleGrade: grade,
+            violinGrade: targetViolinGrade,
+            instrumentation: targetInstrumentation,
             maxHandSpan: span,
             pedalMarkings: pedal,
             chordSymbols: showChords,
@@ -156,7 +163,7 @@ export default function App() {
           const initialDemo = demoList[0];
           setLeadSheet(initialDemo);
           setSourceType('demo');
-          void runArrange(initialDemo, 'ghibli', 6, 14, false, [], true, false);
+          void runArrange(initialDemo, 'ghibli', 6, 14, false, [], true, false, 'piano', 5);
         }
       })
       .catch((err) => {
@@ -248,39 +255,53 @@ export default function App() {
     };
   }, []);
 
-  // Re-arrange automatically whenever style/difficulty/ergonomics change on an active lead sheet
+  // Re-arrange automatically whenever instrumentation/style/difficulty/ergonomics change on an active lead sheet
+  const handleChangeInstrumentation = (mode: InstrumentationMode) => {
+    setInstrumentation(mode);
+    if (leadSheet) {
+      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, mode, violinGrade);
+    }
+  };
+
   const handleSelectStyle = (newStyleId: string) => {
     setStyleId(newStyleId);
     if (leadSheet) {
-      void runArrange(leadSheet, newStyleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+      void runArrange(leadSheet, newStyleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
     }
   };
 
   const handleChangeHenle = (grade: number) => {
     setHenleGrade(grade);
     if (leadSheet) {
-      void runArrange(leadSheet, styleId, grade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+      void runArrange(leadSheet, styleId, grade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
+    }
+  };
+
+  const handleChangeViolinGrade = (vGrade: number) => {
+    setViolinGrade(vGrade);
+    if (leadSheet) {
+      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, vGrade);
     }
   };
 
   const handleChangeHandSpan = (span: number) => {
     setMaxHandSpan(span);
     if (leadSheet) {
-      void runArrange(leadSheet, styleId, henleGrade, span, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+      void runArrange(leadSheet, styleId, henleGrade, span, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
     }
   };
 
   const handleChangeChordSymbols = (show: boolean) => {
     setChordSymbols(show);
     if (leadSheet) {
-      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, show, fingeringHints);
+      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, show, fingeringHints, instrumentation, violinGrade);
     }
   };
 
   const handleChangeFingeringHints = (show: boolean) => {
     setFingeringHints(show);
     if (leadSheet) {
-      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, show);
+      void runArrange(leadSheet, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, show, instrumentation, violinGrade);
     }
   };
 
@@ -310,6 +331,10 @@ export default function App() {
     setIsSaving(true);
     setErrorBanner(null);
     const now = new Date().toISOString();
+    const displayStyleName =
+      arrangement.instrumentation === 'violin_piano'
+        ? `${arrangement.styleName} · Vln G${arrangement.violinGrade ?? violinGrade} & Pno`
+        : arrangement.styleName;
     const payload: Omit<ScoreDocument, 'id'> = {
       ownerId: currentUser.uid,
       title: leadSheet.title.slice(0, 180),
@@ -317,7 +342,7 @@ export default function App() {
       sourceType,
       sourceUrl: sourceUrl.slice(0, 500),
       styleId,
-      styleName: arrangement.styleName.slice(0, 80),
+      styleName: displayStyleName.slice(0, 80),
       henleGrade,
       maxHandSpan,
       pedalMarkings,
@@ -368,8 +393,10 @@ export default function App() {
       setArrangement(arr);
       setMusicXml(sc.musicXml);
       setLilypondSource(sc.lilypondSource);
+      setInstrumentation(arr.instrumentation === 'violin_piano' ? 'violin_piano' : 'piano');
       setStyleId(sc.styleId);
       setHenleGrade(sc.henleGrade);
+      if (typeof arr.violinGrade === 'number') setViolinGrade(arr.violinGrade);
       setMaxHandSpan(sc.maxHandSpan || 14);
       setPedalMarkings(Boolean(sc.pedalMarkings));
       setChordSymbols(arr.chordSymbols !== false);
@@ -412,7 +439,7 @@ export default function App() {
       setStyleId(ref.id);
       showToast(`Custom style "${draft.name}" added.`);
       if (leadSheet) {
-        void runArrange(leadSheet, ref.id, henleGrade, maxHandSpan, pedalMarkings, nextList, chordSymbols, fingeringHints);
+        void runArrange(leadSheet, ref.id, henleGrade, maxHandSpan, pedalMarkings, nextList, chordSymbols, fingeringHints, instrumentation, violinGrade);
       }
     } catch (err) {
       try {
@@ -460,8 +487,10 @@ export default function App() {
         Authorization: `Bearer ${idToken}`,
         'X-Opus-Title': encodeURIComponent(cleanTitle.slice(0, 140)),
         'X-Opus-Artist': encodeURIComponent(cleanArtist.slice(0, 120)),
+        'X-Opus-Instrumentation': instrumentation,
         'X-Opus-Style-Id': styleId,
         'X-Opus-Henle': String(henleGrade),
+        'X-Opus-Violin-Grade': String(violinGrade),
         'X-Opus-Span': String(maxHandSpan),
         'X-Opus-Pedal': String(pedalMarkings),
         'X-Opus-Chords': String(chordSymbols),
@@ -510,12 +539,16 @@ export default function App() {
     setIsExportingPdf(true);
     setErrorBanner(null);
     try {
+      const levelSuffix =
+        arrangement.instrumentation === 'violin_piano'
+          ? `ViolinG${arrangement.violinGrade ?? violinGrade}_PianoH${arrangement.henleGrade}`
+          : `Henle${arrangement.henleGrade}`;
       const resp = await fetch('/api/engrave-pdf', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           musicXml,
-          title: `${arrangement.title}_${arrangement.styleName}_Henle${arrangement.henleGrade}`,
+          title: `${arrangement.title}_${arrangement.styleName}_${levelSuffix}`,
         }),
       });
       if (!resp.ok) {
@@ -526,7 +559,7 @@ export default function App() {
       const dlUrl = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = dlUrl;
-      a.download = `${arrangement.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}_${arrangement.styleId}_H${arrangement.henleGrade}.pdf`;
+      a.download = `${arrangement.title.replace(/[^a-zA-Z0-9_-]+/g, '_')}_${arrangement.styleId}_${levelSuffix}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
@@ -732,7 +765,7 @@ export default function App() {
                       setLeadSheet(d);
                       setCenterTab('score');
                       setMobilePane('score');
-                      void runArrange(d, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+                      void runArrange(d, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
                     }}
                   >
                     <strong>{d.title}</strong>
@@ -764,23 +797,27 @@ export default function App() {
               isArranging={isArranging}
               onUpdateLeadSheet={(updated) => {
                 setLeadSheet(updated);
-                void runArrange(updated, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+                void runArrange(updated, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
               }}
             />
           )}
         </div>
 
-        {/* Right Pane: Style Atelier & Henle Difficulty */}
+        {/* Right Pane: Style Atelier, Instrumentation & Difficulty Levels */}
         <StyleAtelier
           builtinStyles={builtinStyles}
           customStyles={customStyles}
+          instrumentation={instrumentation}
           selectedStyleId={styleId}
           henleGrade={henleGrade}
+          violinGrade={violinGrade}
           maxHandSpan={maxHandSpan}
           chordSymbols={chordSymbols}
           fingeringHints={fingeringHints}
+          onChangeInstrumentation={handleChangeInstrumentation}
           onSelectStyle={handleSelectStyle}
           onChangeHenle={handleChangeHenle}
+          onChangeViolinGrade={handleChangeViolinGrade}
           onChangeHandSpan={handleChangeHandSpan}
           onChangeChordSymbols={handleChangeChordSymbols}
           onChangeFingeringHints={handleChangeFingeringHints}
@@ -810,7 +847,9 @@ export default function App() {
         >
           <span className="mobile-tab-icon-wrap">
             <SlidersHorizontal size={18} />
-            <em className="mobile-tab-badge">H{henleGrade}</em>
+            <em className="mobile-tab-badge">
+              {instrumentation === 'violin_piano' ? `V${violinGrade}·P${henleGrade}` : `H${henleGrade}`}
+            </em>
           </span>
           <span>Style</span>
         </button>
@@ -853,7 +892,7 @@ export default function App() {
           setLeadSheet(demo);
           setCenterTab('score');
           setMobilePane('score');
-          void runArrange(demo, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints);
+          void runArrange(demo, styleId, henleGrade, maxHandSpan, pedalMarkings, customStyles, chordSymbols, fingeringHints, instrumentation, violinGrade);
         }}
       />
 

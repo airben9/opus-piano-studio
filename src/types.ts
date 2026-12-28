@@ -29,9 +29,11 @@ export interface LeadSheet {
   measures: LeadSheetMeasure[];
 }
 
+export type InstrumentationMode = 'piano' | 'violin_piano';
+
 export interface PlaybackEvent {
   measure: number;
-  hand: 'rh' | 'lh';
+  hand: 'rh' | 'lh' | 'violin';
   midi: number;
   time: number;
   duration: number;
@@ -41,11 +43,13 @@ export interface PlaybackEvent {
 export interface ArrangementData {
   title: string;
   artist: string;
+  instrumentation?: InstrumentationMode;
   styleId: string;
   styleName: string;
   composerRef: string;
   tempoLabel: string;
   henleGrade: number;
+  violinGrade?: number;
   maxHandSpan: number;
   pedalMarkings: boolean;
   chordSymbols?: boolean;

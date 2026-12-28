@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
-import { Plus, Sliders, Sparkles, Trash2, X } from 'lucide-react';
-import type { BuiltinStyle, CustomStyleDoc } from '../types';
+import { Music, Plus, Sliders, Sparkles, Trash2, X } from 'lucide-react';
+import type { BuiltinStyle, CustomStyleDoc, InstrumentationMode } from '../types';
 
 const HENLE_LABELS: Record<number, { tier: string; desc: string }> = {
   1: { tier: 'Beginner', desc: 'Single-note melody, open bass foundation' },
@@ -14,16 +14,44 @@ const HENLE_LABELS: Record<number, { tier: string; desc: string }> = {
   9: { tier: 'Concert Virtuoso', desc: 'Full recital transcription with dramatic bravura range' },
 };
 
+const VIOLIN_LABELS: Record<number, { tier: string; desc: string }> = {
+  1: { tier: 'Beginner (1st Pos.)', desc: 'Pure cantabile melody strictly in comfortable 1st position' },
+  2: { tier: 'Elementary (1st Pos.)', desc: 'Singing phrasing with clean bow slurs in 1st position' },
+  3: { tier: 'Early Intermediate', desc: 'Expressive dynamics with gentle shifts up to 3rd position' },
+  4: { tier: 'Intermediate', desc: 'Lyrical 1st–3rd position contour and expressive bowings' },
+  5: { tier: 'Upper-Intermediate', desc: '3rd–5th position chorus climax lift & subtle double-stops' },
+  6: { tier: 'Advanced-Intermediate', desc: 'Expressive turns, lyric ornaments & resonant double-stops' },
+  7: { tier: 'Advanced', desc: 'High E-string cantabile, melodic fills & rich double-stops' },
+  8: { tier: 'Early Virtuoso', desc: 'Brilliant 16th-note flourishes, high positions & double-stops' },
+  9: { tier: 'Concert Virtuoso', desc: 'Recital cadenza runs, double stops & rolled triple stops' },
+};
+
+const PIANO_ACCOMP_LABELS: Record<number, { tier: string; desc: string }> = {
+  1: { tier: 'Beginner Accomp.', desc: 'Steady bass roots & simple whole/half companion chords' },
+  2: { tier: 'Elementary Accomp.', desc: 'Light chordal pulses supporting the solo violin' },
+  3: { tier: 'Early Intermediate', desc: 'Flowing broken chords in supportive middle register' },
+  4: { tier: 'Intermediate', desc: 'Idiomatic style patterns balanced underneath the violin' },
+  5: { tier: 'Upper-Intermediate', desc: 'Lush collaborative voicings, arpeggios & harmonic motion' },
+  6: { tier: 'Advanced-Intermediate', desc: 'Active chamber dialogue with expressive inner motion' },
+  7: { tier: 'Advanced', desc: 'Rich concert accompaniment, countermelodic fills & wide bass' },
+  8: { tier: 'Early Virtuoso', desc: 'Intricate 16th-note ripples & dense romantic/jazz voicings' },
+  9: { tier: 'Concert Virtuoso', desc: 'Sonata-grade collaborative piano part with bravura sweep' },
+};
+
 interface StyleAtelierProps {
   builtinStyles: BuiltinStyle[];
   customStyles: CustomStyleDoc[];
+  instrumentation: InstrumentationMode;
   selectedStyleId: string;
   henleGrade: number;
+  violinGrade: number;
   maxHandSpan: number;
   chordSymbols: boolean;
   fingeringHints: boolean;
+  onChangeInstrumentation: (mode: InstrumentationMode) => void;
   onSelectStyle: (styleId: string) => void;
   onChangeHenle: (grade: number) => void;
+  onChangeViolinGrade: (grade: number) => void;
   onChangeHandSpan: (span: number) => void;
   onChangeChordSymbols: (show: boolean) => void;
   onChangeFingeringHints: (show: boolean) => void;
@@ -34,13 +62,17 @@ interface StyleAtelierProps {
 export const StyleAtelier: React.FC<StyleAtelierProps> = ({
   builtinStyles,
   customStyles,
+  instrumentation,
   selectedStyleId,
   henleGrade,
+  violinGrade,
   maxHandSpan,
   chordSymbols,
   fingeringHints,
+  onChangeInstrumentation,
   onSelectStyle,
   onChangeHenle,
+  onChangeViolinGrade,
   onChangeHandSpan,
   onChangeChordSymbols,
   onChangeFingeringHints,
@@ -57,7 +89,9 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
   const [newOrn, setNewOrn] = useState(0.65);
   const [newTempoLabel, setNewTempoLabel] = useState('Andante con espressione');
 
-  const henleMeta = HENLE_LABELS[henleGrade] || HENLE_LABELS[6];
+  const isViolinPiano = instrumentation === 'violin_piano';
+  const henleMeta = (isViolinPiano ? PIANO_ACCOMP_LABELS[henleGrade] : HENLE_LABELS[henleGrade]) || HENLE_LABELS[6];
+  const violinMeta = VIOLIN_LABELS[violinGrade] || VIOLIN_LABELS[5];
 
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -84,6 +118,142 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
 
   return (
     <aside className="atelier-panel">
+      {/* Instrumentation Mode: Solo Piano vs Violin & Piano Accompaniment */}
+      <div className="atelier-section">
+        <div className="section-label-row">
+          <span className="eyebrow">
+            <Music size={12} /> Instrumentation
+          </span>
+          {isViolinPiano && <span className="henle-badge">Chamber Duo</span>}
+        </div>
+
+        <div className="segmented-control instrumentation-switch" role="group" aria-label="Instrumentation">
+          <button
+            id="mode-piano"
+            type="button"
+            className={!isViolinPiano ? 'active' : ''}
+            onClick={() => onChangeInstrumentation('piano')}
+          >
+            Solo Piano
+          </button>
+          <button
+            id="mode-violin-piano"
+            type="button"
+            className={isViolinPiano ? 'active' : ''}
+            onClick={() => onChangeInstrumentation('violin_piano')}
+          >
+            Violin &amp; Piano
+          </button>
+        </div>
+
+        {isViolinPiano && (
+          <p className="muted-caption">
+            Solo violin carries the lead melody; piano plays an independent collaborative accompaniment.
+          </p>
+        )}
+      </div>
+
+      {/* Independent Difficulty Calibration */}
+      <div className="atelier-section">
+        {isViolinPiano ? (
+          <div className="dual-level-group">
+            <div className="level-block">
+              <div className="section-label-row">
+                <span className="eyebrow">
+                  <Sliders size={12} /> Violin Level
+                </span>
+                <span className="henle-badge">Grade {violinGrade}</span>
+              </div>
+
+              <input
+                id="slider-violin-grade"
+                className="henle-slider"
+                type="range"
+                min={1}
+                max={9}
+                step={1}
+                value={violinGrade}
+                onChange={(e) => onChangeViolinGrade(Number(e.target.value))}
+              />
+              <div className="henle-ticks">
+                <span>1</span>
+                <span>3</span>
+                <span>5</span>
+                <span>7</span>
+                <span>9</span>
+              </div>
+              <div className="henle-readout">
+                <strong>{violinMeta.tier}</strong>
+                <span>{violinMeta.desc}</span>
+              </div>
+            </div>
+
+            <div className="level-block">
+              <div className="section-label-row">
+                <span className="eyebrow">
+                  <Sliders size={12} /> Piano Accompaniment
+                </span>
+                <span className="henle-badge">Henle {henleGrade}</span>
+              </div>
+
+              <input
+                id="slider-henle-grade"
+                className="henle-slider"
+                type="range"
+                min={1}
+                max={9}
+                step={1}
+                value={henleGrade}
+                onChange={(e) => onChangeHenle(Number(e.target.value))}
+              />
+              <div className="henle-ticks">
+                <span>1</span>
+                <span>3</span>
+                <span>5</span>
+                <span>7</span>
+                <span>9</span>
+              </div>
+              <div className="henle-readout">
+                <strong>{henleMeta.tier}</strong>
+                <span>{henleMeta.desc}</span>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="section-label-row">
+              <span className="eyebrow">
+                <Sliders size={12} /> Difficulty (Henle Scale)
+              </span>
+              <span className="henle-badge">Grade {henleGrade}</span>
+            </div>
+
+            <input
+              id="slider-henle-grade"
+              className="henle-slider"
+              type="range"
+              min={1}
+              max={9}
+              step={1}
+              value={henleGrade}
+              onChange={(e) => onChangeHenle(Number(e.target.value))}
+            />
+            <div className="henle-ticks">
+              <span>1</span>
+              <span>3</span>
+              <span>5</span>
+              <span>7</span>
+              <span>9</span>
+            </div>
+            <div className="henle-readout">
+              <strong>{henleMeta.tier}</strong>
+              <span>{henleMeta.desc}</span>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Arrangement Style */}
       <div className="atelier-section">
         <div className="section-label-row">
           <span className="eyebrow">Arrangement Style</span>
@@ -227,44 +397,12 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
         )}
       </div>
 
-      {/* Henle Verlag 1-9 Difficulty Calibration */}
-      <div className="atelier-section">
-        <div className="section-label-row">
-          <span className="eyebrow">
-            <Sliders size={12} /> Difficulty (Henle Scale)
-          </span>
-          <span className="henle-badge">Grade {henleGrade}</span>
-        </div>
-
-        <input
-          id="slider-henle-grade"
-          className="henle-slider"
-          type="range"
-          min={1}
-          max={9}
-          step={1}
-          value={henleGrade}
-          onChange={(e) => onChangeHenle(Number(e.target.value))}
-        />
-        <div className="henle-ticks">
-          <span>1</span>
-          <span>3</span>
-          <span>5</span>
-          <span>7</span>
-          <span>9</span>
-        </div>
-        <div className="henle-readout">
-          <strong>{henleMeta.tier}</strong>
-          <span>{henleMeta.desc}</span>
-        </div>
-      </div>
-
       {/* Pianist Ergonomics & Urtext Options */}
       <div className="atelier-section">
-        <span className="eyebrow">Pianist Ergonomics</span>
+        <span className="eyebrow">{isViolinPiano ? 'Score & Ergonomics' : 'Pianist Ergonomics'}</span>
 
         <div className="ergo-row">
-          <span className="ergo-label">Max Unrolled Hand Span</span>
+          <span className="ergo-label">Max Piano Hand Span</span>
           <div className="segmented-control">
             {[
               { span: 12, label: '8th' },
@@ -293,7 +431,7 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
         </label>
 
         <label className="toggle-row">
-          <span>Piano Fingering Hints</span>
+          <span>{isViolinPiano ? 'Violin & Piano Fingering' : 'Piano Fingering Hints'}</span>
           <input
             id="toggle-fingering-hints"
             type="checkbox"
@@ -302,7 +440,9 @@ export const StyleAtelier: React.FC<StyleAtelierProps> = ({
           />
         </label>
         <p className="muted-caption">
-          Clean concert edition layout: optical spacing, multi-voice grand staff, wide chords auto-rolled, optional ergonomic fingering.
+          {isViolinPiano
+            ? 'Chamber edition layout: solo violin treble staff above piano grand staff, optional violin (0–4) & piano (1–5) fingering.'
+            : 'Clean concert edition layout: optical spacing, multi-voice grand staff, wide chords auto-rolled, optional ergonomic fingering.'}
         </p>
       </div>
     </aside>

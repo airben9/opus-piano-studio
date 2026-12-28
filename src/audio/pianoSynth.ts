@@ -15,6 +15,7 @@ export class PianoPlayer {
   private tempoScale = 1.0;
   private muteRh = false;
   private muteLh = false;
+  private muteViolin = false;
   private rafId: number | null = null;
   private onProgress: ((measure: number, scoreSec: number, displaySec: number, playing: boolean) => void) | null = null;
 
@@ -42,13 +43,98 @@ export class PianoPlayer {
     return this.ctx;
   }
 
-  public setHandMute(muteRh: boolean, muteLh: boolean) {
+  public setHandMute(muteRh: boolean, muteLh: boolean, muteViolin = false) {
     this.muteRh = muteRh;
     this.muteLh = muteLh;
+    this.muteViolin = muteViolin;
   }
 
   public setTempoScale(scale: number) {
     this.tempoScale = Math.max(0.5, Math.min(1.5, scale));
+  }
+
+  private triggerViolinNote(midi: number, startTime: number, duration: number, velocity: number) {
+    const ctx = this.ensureContext();
+    if (!this.masterGain) return;
+
+    const freq = 440 * Math.pow(2, (midi - 69) / 12);
+    const vel = Math.max(0.15, Math.min(1.0, velocity));
+    const bowDur = Math.max(0.14, duration);
+    const attack = Math.min(0.065, bowDur * 0.32);
+    const release = 0.11;
+    const stopAt = startTime + bowDur + release;
+
+    // Warm bowed string envelope (gentle bow onset, full sustain, smooth lift)
+    const noteGain = ctx.createGain();
+    noteGain.gain.setValueAtTime(0.0001, startTime);
+    noteGain.gain.linearRampToValueAtTime(vel * 0.25, startTime + attack);
+    noteGain.gain.setValueAtTime(vel * 0.23, startTime + Math.max(attack, bowDur - 0.03));
+    noteGain.gain.exponentialRampToValueAtTime(0.0001, stopAt);
+
+    // Violin wooden body formant + gentle high-frequency rolloff (eliminates harsh sawtooth buzz)
+    const bodyPeak = ctx.createBiquadFilter();
+    bodyPeak.type = 'peaking';
+    bodyPeak.frequency.value = 1050;
+    bodyPeak.Q.value = 1.4;
+    bodyPeak.gain.value = 4.0;
+
+    const lpf = ctx.createBiquadFilter();
+    lpf.type = 'lowpass';
+    lpf.frequency.setValueAtTime(Math.min(4200, freq * (3.2 + vel * 2.2)), startTime);
+    lpf.Q.value = 0.9;
+
+    noteGain.connect(bodyPeak);
+    bodyPeak.connect(lpf);
+    lpf.connect(this.masterGain);
+
+    // Expressive vibrato LFO on sustained notes (>= 0.32s), blooming smoothly after bow attack
+    let vibOsc: OscillatorNode | null = null;
+    let vibDepth: GainNode | null = null;
+    if (bowDur >= 0.32) {
+      vibOsc = ctx.createOscillator();
+      vibDepth = ctx.createGain();
+      vibOsc.type = 'sine';
+      vibOsc.frequency.setValueAtTime(5.6, startTime);
+      vibDepth.gain.setValueAtTime(0.0, startTime);
+      vibDepth.gain.linearRampToValueAtTime(0.0, startTime + Math.min(0.16, bowDur * 0.35));
+      vibDepth.gain.linearRampToValueAtTime(11, startTime + Math.min(0.38, bowDur * 0.75));
+      vibOsc.connect(vibDepth);
+      this.activeNodes.add(vibOsc);
+      vibOsc.onended = () => {
+        this.activeNodes.delete(vibOsc!);
+        vibOsc?.disconnect();
+        vibDepth?.disconnect();
+      };
+      vibOsc.start(startTime);
+      vibOsc.stop(stopAt + 0.02);
+    }
+
+    const voices: Array<{ type: OscillatorType; ratio: number; gain: number; detune: number }> = [
+      { type: 'sawtooth', ratio: 1.0, gain: 0.52, detune: 0 },
+      { type: 'triangle', ratio: 1.0, gain: 0.42, detune: 2.2 },
+      { type: 'sine', ratio: 2.0, gain: 0.14 * vel, detune: -1.5 },
+    ];
+
+    for (const v of voices) {
+      const osc = ctx.createOscillator();
+      const vGain = ctx.createGain();
+      osc.type = v.type;
+      osc.frequency.setValueAtTime(freq * v.ratio, startTime);
+      osc.detune.setValueAtTime(v.detune, startTime);
+      if (vibDepth) vibDepth.connect(osc.detune);
+      vGain.gain.value = v.gain;
+      osc.connect(vGain);
+      vGain.connect(noteGain);
+
+      this.activeNodes.add(osc);
+      osc.onended = () => {
+        this.activeNodes.delete(osc);
+        osc.disconnect();
+        vGain.disconnect();
+      };
+      osc.start(startTime);
+      osc.stop(stopAt + 0.02);
+    }
   }
 
   private triggerNote(midi: number, startTime: number, duration: number, velocity: number) {
@@ -137,9 +223,16 @@ export class PianoPlayer {
         const ev = events[cursor];
         const relScaled = Math.max(0, (ev.time - clampedStart) / scale);
         if (relScaled >= windowEndRelSec) break;
-        const muted = (ev.hand === 'rh' && this.muteRh) || (ev.hand === 'lh' && this.muteLh);
+        const muted =
+          (ev.hand === 'rh' && this.muteRh) ||
+          (ev.hand === 'lh' && this.muteLh) ||
+          (ev.hand === 'violin' && this.muteViolin);
         if (!muted) {
-          this.triggerNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
+          if (ev.hand === 'violin') {
+            this.triggerViolinNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
+          } else {
+            this.triggerNote(ev.midi, baseCtxTime + relScaled, ev.duration / scale, ev.velocity);
+          }
         }
         cursor += 1;
       }
